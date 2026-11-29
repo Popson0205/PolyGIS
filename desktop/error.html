@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
+<title>PolyGIS — connect</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    background: #0a1830; color: #e6edf6;
+    font: 15px/1.5 system-ui, "Segoe UI", Roboto, sans-serif;
+    padding: 32px;
+  }
+  .card { width: 100%; max-width: 460px; }
+  .brand { font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: #6f8bb8; margin: 0 0 18px; }
+  h1 { font-size: 22px; margin: 0 0 10px; font-weight: 650; }
+  p { margin: 0 0 16px; color: #aebdd4; }
+  .err {
+    font-size: 13px; color: #ffb4a8; background: rgba(255,120,100,.08);
+    border: 1px solid rgba(255,120,100,.25); border-radius: 8px; padding: 10px 12px; margin: 0 0 18px;
+    word-break: break-word;
+  }
+  label { display: block; font-size: 13px; color: #9fb0ca; margin: 0 0 6px; }
+  input {
+    width: 100%; padding: 11px 13px; border-radius: 9px; border: 1px solid #273a5e;
+    background: #0e2140; color: #eaf1fb; font-size: 15px; outline: none;
+  }
+  input:focus { border-color: #4f86d6; box-shadow: 0 0 0 3px rgba(79,134,214,.25); }
+  .row { display: flex; gap: 10px; margin-top: 16px; }
+  button {
+    flex: 1; padding: 11px 14px; border-radius: 9px; border: 1px solid transparent;
+    font-size: 15px; font-weight: 600; cursor: pointer;
+  }
+  .primary { background: #2f6fd0; color: #fff; }
+  .primary:hover { background: #3b7ee0; }
+  .ghost { background: transparent; color: #cdd9ec; border-color: #31466b; }
+  .ghost:hover { background: rgba(255,255,255,.05); }
+  .status { font-size: 13px; margin-top: 14px; min-height: 18px; color: #9fb0ca; }
+  .status.bad { color: #ffb4a8; }
+  .hint { font-size: 12px; color: #6f8bb8; margin-top: 18px; }
+  code { background: rgba(255,255,255,.06); padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <p class="brand">GeoEstate · PolyGIS</p>
+    <h1 id="title">Couldn't reach the server</h1>
+    <p id="lede">The app couldn't load the PolyGIS site. Check your internet connection, or set the correct server address below.</p>
+    <div class="err" id="errbox" hidden></div>
+
+    <label for="url">Server address</label>
+    <input id="url" type="text" spellcheck="false" placeholder="https://your-polygis-host" autocomplete="off" />
+
+    <div class="row">
+      <button class="primary" id="connect">Connect</button>
+      <button class="ghost" id="retry">Retry</button>
+    </div>
+    <div class="status" id="status"></div>
+
+    <p class="hint">This points the app at your PolyGIS server. For a self-hosted deployment, enter your own address. It's saved for next time.</p>
+  </div>
+
+<script>
+  const api = window.polygisDesktop;
+  const $ = (id) => document.getElementById(id);
+  const codeNames = {
+    "-105": "the address couldn't be found (DNS).",
+    "-106": "there's no internet connection.",
+    "-109": "the server didn't respond.",
+    "-118": "the connection timed out.",
+    "-200": "the site's security certificate wasn't valid.",
+    "-501": "the connection wasn't secure."
+  };
+
+  async function load() {
+    if (!api) return;
+    try {
+      const info = await api.info();
+      const cur = (info && info.url) || "";
+      $("url").value = cur;
+      const e = info && info.lastError;
+      if (e && e.code) {
+        const extra = codeNames[String(e.code)] || (e.desc ? (e.desc + ".") : "");
+        $("errbox").hidden = false;
+        $("errbox").textContent = "Tried " + (e.url || cur) + " — " + (extra || ("error " + e.code));
+      } else {
+        $("title").textContent = "Server address";
+        $("lede").textContent = "Choose which PolyGIS server this app connects to.";
+      }
+    } catch { /* ignore */ }
+  }
+
+  function setStatus(msg, bad) {
+    const s = $("status"); s.textContent = msg || ""; s.className = "status" + (bad ? " bad" : "");
+  }
+
+  async function connect() {
+    if (!api) return;
+    setStatus("Connecting…", false);
+    const r = await api.setServer($("url").value);
+    if (r && r.ok === false) setStatus(r.error || "Couldn't save the address.", true);
+    // On success the main process reloads the window; nothing more to do here.
+  }
+
+  $("connect").addEventListener("click", connect);
+  $("retry").addEventListener("click", () => api && api.retry());
+  $("url").addEventListener("keydown", (e) => { if (e.key === "Enter") connect(); });
+  load();
+</script>
+</body>
+</html>

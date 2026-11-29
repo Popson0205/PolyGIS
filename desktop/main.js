@@ -7,19 +7,21 @@ const path = require("path");
 
 // Where the hosted app lives. Override order: POLYGIS_URL env → <userData>/config.json {"url": "..."} → default.
 const DEFAULT_URL = "https://polygis-production-636a.up.railway.app";
-function appUrl() {
+function configPath() { return path.join(app.getPath("userData"), "config.json"); }
+function savedUrl() {
   if (process.env.POLYGIS_URL) return process.env.POLYGIS_URL.replace(/\/$/, "");
   try {
-    const cfg = JSON.parse(fs.readFileSync(path.join(app.getPath("userData"), "config.json"), "utf8"));
+    const cfg = JSON.parse(fs.readFileSync(configPath(), "utf8"));
     if (cfg && typeof cfg.url === "string" && cfg.url) return cfg.url.replace(/\/$/, "");
   } catch { /* no config yet */ }
   return DEFAULT_URL;
 }
-const APP_URL = appUrl();
-const APP_ORIGIN = (() => { try { return new URL(APP_URL).origin; } catch { return null; } })();
+function originOf(u) { try { return new URL(u).origin; } catch { return null; } }
 
 let win = null;
-let pendingFile = null;   // a .polygis chosen before the window/renderer was ready
+let currentUrl = DEFAULT_URL;     // real value set in app.whenReady (needs app paths)
+let lastError = null;             // { code, desc, url } when the page failed to load
+let pendingFile = null;           // a .polygis chosen before the window/renderer was ready
 
 /** A .polygis path from the command line (Windows/Linux file association), if any. */
 function fileFromArgv(argv) {
@@ -39,6 +41,21 @@ function openProjectFile(filePath) {
   }
 }
 
+/** Load the hosted app. */
+function loadApp() {
+  if (!win) return;
+  lastError = null;
+  win.loadURL(currentUrl);
+}
+
+/** Show the built-in "couldn't connect / set server address" page. */
+function showErrorPage(code, desc, url) {
+  if (!win) return;
+  lastError = { code, desc: desc || "", url: url || currentUrl };
+  win.loadFile(path.join(__dirname, "error.html")).catch(() => { /* ignore */ });
+  if (!win.isVisible()) win.show();
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1360, height: 900, minWidth: 900, minHeight: 600,
@@ -49,19 +66,29 @@ function createWindow() {
   });
 
   win.once("ready-to-show", () => win.show());
-  win.loadURL(APP_URL);
+  loadApp();
 
   // When the hosted page has loaded, flush any file that was waiting.
   win.webContents.on("did-finish-load", () => {
-    if (pendingFile) { win.webContents.send("polygis:open-project", pendingFile); pendingFile = null; }
+    if (pendingFile && pendingFile.base64) { win.webContents.send("polygis:open-project", pendingFile); pendingFile = null; }
+  });
+
+  // If the hosted site can't be reached (no connection, wrong address, server down), show the built-in page instead
+  // of a blank window. -3 is ERR_ABORTED (e.g. a redirect replacing the load) — not a real failure.
+  win.webContents.on("did-fail-load", (_e, errorCode, errorDesc, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3) return;
+    if (validatedURL && validatedURL.startsWith("file:")) return;   // don't loop on the error page itself
+    showErrorPage(errorCode, errorDesc, validatedURL || currentUrl);
   });
 
   // Keep navigation inside the app; open everything else (docs, external links) in the real browser.
-  const external = (url) => { if (APP_ORIGIN && new URL(url).origin !== APP_ORIGIN) { shell.openExternal(url); return true; } return false; };
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: "deny" }; });
-  win.webContents.on("will-navigate", (e, url) => { if (external(url)) e.preventDefault(); });
+  win.webContents.on("will-navigate", (e, url) => {
+    const origin = originOf(currentUrl);
+    if (origin && !url.startsWith("file:") && new URL(url).origin !== origin) { e.preventDefault(); shell.openExternal(url); }
+  });
 
-  win.webContents.on("render-process-gone", () => win && win.reload());
+  win.webContents.on("render-process-gone", () => win && loadApp());
   win.on("closed", () => { win = null; });
 }
 
@@ -83,13 +110,15 @@ function buildMenu() {
     },
     { label: "Edit", submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
     { label: "View", submenu: [
-        { label: "Reload", accelerator: "CmdOrCtrl+R", click: () => win && win.reload() },
+        { label: "Reload", accelerator: "CmdOrCtrl+R", click: () => loadApp() },
+        { label: "Server address…", click: () => showErrorPage(0, "", currentUrl) },
+        { type: "separator" },
         { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" },
       ] },
     { label: "Help", submenu: [
-        { label: "PolyGIS on the web", click: () => shell.openExternal(APP_URL) },
+        { label: "PolyGIS on the web", click: () => shell.openExternal(currentUrl) },
         { label: "About PolyGIS", click: () => dialog.showMessageBox(win, { type: "info", title: "About PolyGIS",
-            message: `PolyGIS ${app.getVersion()}`, detail: `GeoEstate · Web GIS as desktop software\nConnected to: ${APP_URL}` }) },
+            message: `PolyGIS ${app.getVersion()}`, detail: `GeoEstate · Web GIS as desktop software\nConnected to: ${currentUrl}` }) },
       ] },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
@@ -106,6 +135,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on("open-file", (e, p) => { e.preventDefault(); if (app.isReady()) openProjectFile(p); else pendingFile = { path: p }; });
 
   app.whenReady().then(() => {
+    currentUrl = savedUrl();
     buildMenu();
     createWindow();
     // macOS may have queued a path object; Windows/Linux pass it on argv.
@@ -116,5 +146,20 @@ if (!app.requestSingleInstanceLock()) {
   app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
 }
 
-// The renderer asks for the connected URL (for a small "connected to" note) and confirms the bridge is present.
-ipcMain.handle("polygis:info", () => ({ version: app.getVersion(), url: APP_URL, platform: process.platform }));
+// The renderer (hosted page or the built-in error page) can read connection info, change the server, and retry.
+ipcMain.handle("polygis:info", () => ({ version: app.getVersion(), url: currentUrl, defaultUrl: DEFAULT_URL, platform: process.platform, lastError }));
+ipcMain.handle("polygis:retry", () => { loadApp(); return { ok: true }; });
+ipcMain.handle("polygis:set-url", (_e, url) => {
+  if (typeof url !== "string" || !url.trim()) return { ok: false, error: "Enter a web address." };
+  let u = url.trim();
+  if (!/^https?:\/\//i.test(u)) u = "https://" + u;
+  u = u.replace(/\/$/, "");
+  try { new URL(u); } catch { return { ok: false, error: "That doesn't look like a valid web address." }; }
+  try {
+    fs.mkdirSync(app.getPath("userData"), { recursive: true });
+    fs.writeFileSync(configPath(), JSON.stringify({ url: u }, null, 2));
+  } catch (e) { return { ok: false, error: "Couldn't save the address: " + e.message }; }
+  currentUrl = u;
+  loadApp();
+  return { ok: true };
+});
