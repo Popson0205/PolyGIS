@@ -57,7 +57,9 @@ function createWindow() {
   });
 
   // Keep navigation inside the app; open everything else (docs, external links) in the real browser.
-  const external = (url) => { if (APP_ORIGIN && new URL(url).origin !== APP_ORIGIN) { shell.openExternal(url); return true; } return false; };
+  const GEOHUB_ORIGIN = (process.env.GEOHUB_URL || "https://geohub.geoestate.com.ng").replace(/\/$/, "");
+  const inApp = (u) => u.origin === APP_ORIGIN || u.origin === GEOHUB_ORIGIN || u.hostname.endsWith(".cloudflareaccess.com") || u.hostname === "accounts.google.com";
+  const external = (url) => { try { const u = new URL(url); if (inApp(u)) return false; if (u.protocol === "https:" || u.protocol === "http:") shell.openExternal(url); return true; } catch { return true; } };
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: "deny" }; });
   win.webContents.on("will-navigate", (e, url) => { if (external(url)) e.preventDefault(); });
 
