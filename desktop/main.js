@@ -6,7 +6,7 @@ const fs = require("fs");
 const path = require("path");
 
 // Where the hosted app lives. Override order: POLYGIS_URL env → <userData>/config.json {"url": "..."} → default.
-const DEFAULT_URL = "https://polygis-production-636a.up.railway.app";
+const DEFAULT_URL = "https://polygis.geoestate.com.ng";
 function appUrl() {
   if (process.env.POLYGIS_URL) return process.env.POLYGIS_URL.replace(/\/$/, "");
   try {
