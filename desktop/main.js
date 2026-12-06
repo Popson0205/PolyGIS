@@ -70,7 +70,7 @@ async function handleDeepLink(link) {
   signIn = null;
   try {
     const r = await win.webContents.session.fetch(APP_URL + "/api/auth/desktop", {
-      method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ h, v }),
+      method: "POST", credentials: "include", headers: { "content-type": "application/json", "x-geoestate": "1" }, body: JSON.stringify({ h, v }),
     });
     if (!r.ok) throw new Error("The server answered " + r.status);
     const body = await r.json();
