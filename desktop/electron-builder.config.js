@@ -87,6 +87,7 @@ module.exports = {
   appId: "com.geoestate.polygis",
   productName: "PolyGIS",
   copyright: "© 2026 GeoEstate",
+  protocols: [{ name: "PolyGIS sign-in", schemes: ["polygis"] }],
   files: ["main.js", "preload.js", "assets/**"],
   directories: { output: "release", buildResources: "assets" },
   fileAssociations: [

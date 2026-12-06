@@ -4,6 +4,7 @@
 const { app, BrowserWindow, Menu, shell, ipcMain, dialog } = require("electron");
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
 
 // Where the hosted app lives. Override order: POLYGIS_URL env → <userData>/config.json {"url": "..."} → default.
 const DEFAULT_URL = "https://polygis.geoestate.com.ng";
@@ -39,6 +40,49 @@ function openProjectFile(filePath) {
   }
 }
 
+// ---- Sign-in through the person's own browser (Google refuses to sign in inside embedded windows) ----
+const SCHEME = "polygis";
+let signIn = null;   // { v, next, at } while a browser sign-in is in progress
+
+function startBrowserSignIn(pathname, next) {
+  const v = crypto.randomBytes(32).toString("base64url");
+  const challenge = crypto.createHash("sha256").update(v).digest("base64url");
+  const nxt = next && next.startsWith("/") && !next.startsWith("//") ? next : "/";
+  signIn = { v, next: nxt, at: Date.now() };
+  const u = new URL(APP_URL + pathname);
+  u.searchParams.set("desktop", challenge);
+  u.searchParams.set("next", nxt);
+  shell.openExternal(u.toString());
+}
+
+function linkFromArgv(argv) {
+  return (argv || []).find((a) => typeof a === "string" && a.toLowerCase().startsWith(SCHEME + "://")) || null;
+}
+
+async function handleDeepLink(link) {
+  if (!link || !win) return;
+  let u; try { u = new URL(link); } catch { return; }
+  if (u.protocol !== SCHEME + ":" || u.hostname !== "auth") return;
+  const h = u.searchParams.get("h") || "";
+  // Only a sign-in this app started, in the last 10 minutes, and a well-formed code
+  if (!signIn || Date.now() - signIn.at > 10 * 60 * 1000 || !/^[A-Za-z0-9_-]{20,128}$/.test(h)) return;
+  const { v, next } = signIn;
+  signIn = null;
+  try {
+    const r = await win.webContents.session.fetch(APP_URL + "/api/auth/desktop", {
+      method: "POST", credentials: "include", headers: { "content-type": "application/json", "x-geoestate": "1" }, body: JSON.stringify({ h, v }),
+    });
+    if (!r.ok) throw new Error("The server answered " + r.status);
+    const body = await r.json();
+    const to = typeof body.next === "string" && body.next.startsWith("/") && !body.next.startsWith("//") ? body.next : next;
+    if (win.isMinimized()) win.restore();
+    win.show(); win.focus();
+    win.loadURL(APP_URL + to);
+  } catch (e) {
+    dialog.showErrorBox("Sign-in", `Could not finish signing in. Try again.\n${e.message}`);
+  }
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1360, height: 900, minWidth: 900, minHeight: 600,
@@ -58,10 +102,18 @@ function createWindow() {
 
   // Keep navigation inside the app; open everything else (docs, external links) in the real browser.
   const GEOHUB_ORIGIN = (process.env.GEOHUB_URL || "https://geohub.geoestate.com.ng").replace(/\/$/, "");
-  const inApp = (u) => u.origin === APP_ORIGIN || u.origin === GEOHUB_ORIGIN || u.hostname.endsWith(".cloudflareaccess.com") || u.hostname === "accounts.google.com";
+  const inApp = (u) => u.origin === APP_ORIGIN || u.origin === GEOHUB_ORIGIN || u.hostname.endsWith(".cloudflareaccess.com");
   const external = (url) => { try { const u = new URL(url); if (inApp(u)) return false; if (u.protocol === "https:" || u.protocol === "http:") shell.openExternal(url); return true; } catch { return true; } };
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: "deny" }; });
-  win.webContents.on("will-navigate", (e, url) => { if (external(url)) e.preventDefault(); });
+  win.webContents.on("will-navigate", (e, url) => {
+    try {
+      const u = new URL(url);
+      if (u.origin === APP_ORIGIN && u.pathname.endsWith("/auth/sign-in") && !u.searchParams.has("desktop")) {
+        e.preventDefault(); startBrowserSignIn(u.pathname, u.searchParams.get("next")); return;
+      }
+    } catch { /* fall through */ }
+    if (external(url)) e.preventDefault();
+  });
 
   win.webContents.on("render-process-gone", () => win && win.reload());
   win.on("closed", () => { win = null; });
@@ -102,14 +154,17 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on("second-instance", (_e, argv) => {
+    handleDeepLink(linkFromArgv(argv));
     if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
     openProjectFile(fileFromArgv(argv));
   });
   app.on("open-file", (e, p) => { e.preventDefault(); if (app.isReady()) openProjectFile(p); else pendingFile = { path: p }; });
 
   app.whenReady().then(() => {
+    if (app.isPackaged) app.setAsDefaultProtocolClient(SCHEME);
     buildMenu();
     createWindow();
+    handleDeepLink(linkFromArgv(process.argv));
     // macOS may have queued a path object; Windows/Linux pass it on argv.
     if (pendingFile && pendingFile.path) { const p = pendingFile.path; pendingFile = null; openProjectFile(p); }
     else openProjectFile(fileFromArgv(process.argv));
