@@ -103,3 +103,26 @@ def test_start_needs_admin(person, tmp_path, monkeypatch):
     member = person(role="member")
     pid = member.post("/projects", json={"name": "P"}).json()["id"]
     assert member.post(f"/projects/{pid}/imports", json={"source": "x.geojson", "name": "X"}).status_code == 403
+
+
+# ---- local-disk browsing ------------------------------------------------------------
+def test_browse_roots_and_source_path(tmp_path, monkeypatch):
+    (tmp_path / "data").mkdir(); f = tmp_path / "data" / "a.geojson"; _tiny(f)
+    monkeypatch.setattr(settings, "browse_roots", str(tmp_path))
+    assert I._source_path(str(f)).name == "a.geojson"
+    for bad in (str(tmp_path / ".." / "etc" / "passwd"), "/etc/passwd", str(tmp_path / "data")):
+        with pytest.raises(Problem):
+            I._source_path(bad)
+
+
+def test_browse_endpoint(person, tmp_path, monkeypatch):
+    (tmp_path / "sub").mkdir(); _tiny(tmp_path / "a.geojson"); (tmp_path / "notes.docx").write_text("x")
+    monkeypatch.setattr(settings, "browse_roots", str(tmp_path))
+    ed = person(role="member", name="Ed")
+    r = ed.get("/imports/browse").json()
+    assert r["entries"][0]["path"] == str(tmp_path.resolve())
+    r = ed.get("/imports/browse", params={"path": str(tmp_path)}).json()
+    assert [e["name"] for e in r["entries"]] == ["sub", "a.geojson"]
+    assert ed.get("/imports/browse", params={"path": "/etc"}).status_code == 404
+    monkeypatch.setattr(settings, "browse_roots", "")
+    assert ed.get("/imports/browse").status_code == 409

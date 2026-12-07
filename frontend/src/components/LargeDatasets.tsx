@@ -1,11 +1,11 @@
 /** Admin panel for ingesting large (gigabyte / national) datasets. The file is placed in the
  *  server's ingest folder; PolyGIS streams it straight into PostGIS. These layers draw from
  *  vector tiles, so a national dataset shows on the map without a browser upload. */
-import { Database, FileText, Loader2, Plus, RefreshCw } from "lucide-react";
+import { ArrowUp, Database, FileText, Folder, Loader2, Plus, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../lib/api";
-import type { ImportJob } from "../lib/types";
+import type { DiskListing, ImportJob } from "../lib/types";
 import { IconButton, useToast } from "./ui";
 
 const size = (b: number) =>
@@ -22,6 +22,8 @@ export default function LargeDatasets({ projectId, onImported }: { projectId: st
   const [naming, setNaming] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [err, setErr] = useState("");
+  const [disk, setDisk] = useState<DiskListing | null>(null);
+  const [diskOn, setDiskOn] = useState<boolean | null>(null);   // null = still checking
   const toast = useToast();
   const doneSeen = useRef(0);
 
@@ -29,12 +31,22 @@ export default function LargeDatasets({ projectId, onImported }: { projectId: st
     try { setJobs((await api.projectImports(projectId)).imports); } catch { /* keep last */ }
   }, [projectId]);
 
-  const loadFiles = useCallback(async () => {
-    setErr("");
-    try { setFiles((await api.importSources()).files); }
-    catch (e) { setFiles([]); setErr(e instanceof Error ? e.message : "Could not read the server ingest folder."); }
+  const go = useCallback(async (path: string) => {
+    try { setDisk(await api.browseDisk(path)); setDiskOn(true); setErr(""); }
+    catch (e) {
+      const m = e instanceof Error ? e.message : "";
+      if (/not set up/i.test(m)) setDiskOn(false); else { setDiskOn(true); setErr(m || "Could not read that folder."); }
+    }
   }, []);
 
+  const loadFiles = useCallback(async () => {
+    setErr("");
+    if (diskOn !== false) return;          // local-disk browsing replaces the ingest-folder list
+    try { setFiles((await api.importSources()).files); }
+    catch (e) { setFiles([]); setErr(e instanceof Error ? e.message : "Could not read the server ingest folder."); }
+  }, [diskOn]);
+
+  useEffect(() => { void go(""); }, [go]);
   useEffect(() => { void loadFiles(); void loadJobs(); }, [loadFiles, loadJobs]);
 
   // Poll while anything is in flight; when a new one finishes, refresh the map.
@@ -57,17 +69,42 @@ export default function LargeDatasets({ projectId, onImported }: { projectId: st
     catch (e) { toast(e instanceof Error ? e.message : "Could not start the import.", "error"); }
   };
 
+  const diskFiles = disk?.entries ?? [];
+  const up = disk && disk.path ? (disk.parent ?? "") : null;
+
   const active = jobs.filter((j) => j.status !== "done");
 
   return (
     <section>
-      <div className="cat-head"><Database size={15} aria-hidden="true" /><h3>Large datasets</h3>
+      <div className="cat-head"><Database size={15} aria-hidden="true" /><h3>Add data from disk</h3>
         <span className="ge-spacer" />
-        <IconButton label="Refresh" onClick={() => { void loadFiles(); void loadJobs(); }}><RefreshCw size={13} /></IconButton>
+        <IconButton label="Refresh" onClick={() => { void go(disk?.path ?? ""); void loadFiles(); void loadJobs(); }}><RefreshCw size={13} /></IconButton>
       </div>
 
-      <p className="ws-muted cat-empty">Gigabyte / national data placed in the server's ingest folder. Import loads it
-        straight into PolyGIS and draws it from vector tiles.</p>
+      {diskOn && (
+        <ul className="cat-list" aria-label="Files on your disk">
+          <li className="ws-muted cat-sub" title={disk?.path}>{disk?.path || "Choose a drive"}</li>
+          {up !== null && (
+            <li className="cat-sub"><button type="button" className="cat-ds" onClick={() => void go(up)}>
+              <ArrowUp size={14} aria-hidden="true" /><span className="cat-name">Up</span></button></li>
+          )}
+          {diskFiles.map((e) => e.kind === "dir" ? (
+            <li key={e.path} className="cat-sub"><button type="button" className="cat-ds" onClick={() => void go(e.path)}>
+              <Folder size={14} aria-hidden="true" /><span className="cat-name">{e.name}</span></button></li>
+          ) : naming === e.path ? (
+            <li key={e.path} className="cat-sub">
+              <input className="cat-rename" autoFocus placeholder={e.name.replace(/\.[^.]+$/, "")} value={name} aria-label="Layer name"
+                onChange={(ev) => setName(ev.target.value)}
+                onKeyDown={(ev) => { if (ev.key === "Enter") void start(e.path, e.name.replace(/\.[^.]+$/, "")); if (ev.key === "Escape") { setNaming(null); setName(""); } }} />
+              <IconButton label="Start import" onClick={() => void start(e.path, e.name.replace(/\.[^.]+$/, ""))}><Plus size={15} /></IconButton>
+            </li>
+          ) : (
+            <li key={e.path} className="cat-sub"><button type="button" className="cat-ds" onClick={() => { setNaming(e.path); setName(""); }} title={`Add ${e.name}`}>
+              <FileText size={14} aria-hidden="true" /><span className="cat-name">{e.name}</span><span className="cat-meta">{size(e.size)}</span></button></li>
+          ))}
+        </ul>
+      )}
+      <p className="ws-muted cat-empty">{diskOn ? "Pick a file on your disk. It is read in place, with no upload, and drawn from vector tiles." : "Gigabyte / national data placed in the server's ingest folder. Import loads it straight into PolyGIS and draws it from vector tiles."}</p>
       {err && <p className="ws-muted cat-empty" style={{ color: "var(--danger)" }}>{err}</p>}
 
       <ul className="cat-list">
@@ -80,8 +117,8 @@ export default function LargeDatasets({ projectId, onImported }: { projectId: st
             </span>
           </li>
         ))}
-        {files && !files.length && !err && <li className="ws-muted cat-sub">No files in the ingest folder yet.</li>}
-        {files?.map((f) => {
+        {diskOn === false && files && !files.length && !err && <li className="ws-muted cat-sub">No files in the ingest folder yet.</li>}
+        {diskOn === false && files?.map((f) => {
           const fallback = f.name.replace(/\.[^.]+$/, "");
           return naming === f.name ? (
             <li key={f.name} className="cat-sub">

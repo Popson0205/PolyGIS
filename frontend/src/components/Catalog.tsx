@@ -65,7 +65,7 @@ export default function Catalog({ maps, layouts, mapId, current, canEdit, layout
       <div className="ws-pane-head"><strong>Library</strong><span className="ge-spacer" /><IconButton label="Close the Library" onClick={onClose}><X size={16} /></IconButton></div>
       <div className="ws-scroll cat-body">
         <FolderConnections canEdit={canEdit} onAddData={onAddData} />
-        {isAdmin && <LargeDatasets projectId={projectId} onImported={onImported} />}
+        {(isAdmin || canEdit) && <LargeDatasets projectId={projectId} onImported={onImported} />}
         <section>
           <div className="cat-head"><MapIcon size={15} aria-hidden="true" /><h3>Maps</h3><span className="cat-n">{maps.length}</span><span className="ge-spacer" />
             {canEdit && <IconButton label="New map" onClick={onNewMap}><Plus size={15} /></IconButton>}</div>

@@ -33,6 +33,24 @@ router = APIRouter(tags=["imports"])
 log = logging.getLogger("imports")
 
 
+def _browse_roots() -> list[Path]:
+    return [Path(x.strip()).resolve() for x in settings.browse_roots.split(",") if x.strip() and Path(x.strip()).is_dir()]
+
+
+def _within(p: Path, roots: list[Path]) -> bool:
+    return any(p == r or r in p.parents for r in roots)
+
+
+def _browse_ok(user) -> None:
+    from ..identity import RANK
+    need_rank = RANK["editor"] if _browse_roots() else RANK["admin"]
+    if RANK[user["role"]] < need_rank:
+        raise Problem(403, "Only admins can do this." if not _browse_roots() else "Only editors and admins can do this.",
+                      code="forbidden")
+    if not user.get("can_write"):
+        raise Problem(403, "This organization is read-only.", code="licence_expired")
+
+
 def _root() -> Path:
     if not settings.ingest_dir:
         raise Problem(409, "Server-side import is not set up. Set POLYGIS_INGEST_DIR to a folder on the server.",
@@ -41,7 +59,12 @@ def _root() -> Path:
 
 
 def _source_path(name: str) -> Path:
-    """Resolve a source file inside the ingest directory, refusing anything outside it."""
+    """Resolve a source file: an absolute path under a browse root, or a file name in the ingest directory."""
+    if name.startswith("/") or (len(name) > 2 and name[1] == ":"):
+        p = Path(name).resolve()
+        if not _within(p, _browse_roots()) or not p.is_file():
+            raise Problem(404, "That file is not in a folder PolyGIS may read.", code="not_found")
+        return p
     root = _root().resolve()
     p = (root / name).resolve()
     if root != p.parent or not p.is_file():
@@ -53,6 +76,37 @@ class StartIn(BaseModel):
     source: str = Field(min_length=1, max_length=400, description="File name inside the server ingest folder")
     name: str = Field(min_length=1, max_length=200, description="Name for the new layer")
     epsg: int | None = Field(None, description="Source EPSG, when the file has no usable .prj / CRS")
+
+
+@router.get("/imports/browse", summary="Browse the local disk folders PolyGIS may read")
+async def browse(path: str = "", user=Depends(need("viewer"))):
+    roots = _browse_roots()
+    if not roots:
+        raise Problem(409, "Local-disk browsing is not set up. Set POLYGIS_BROWSE_ROOTS to the folders PolyGIS may read.",
+                      code="browse_disabled")
+    _browse_ok(user)
+    if not path:
+        return {"path": "", "parent": None, "roots": [str(r) for r in roots],
+                "entries": [{"name": str(r), "path": str(r), "kind": "dir", "size": 0} for r in roots]}
+    p = Path(path).resolve()
+    if not _within(p, roots) or not p.is_dir():
+        raise Problem(404, "That folder is not available.", code="not_found")
+    entries = []
+    try:
+        for c in sorted(p.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
+            if c.name.startswith(".") or c.name.startswith("$"):
+                continue
+            try:
+                if c.is_dir():
+                    entries.append({"name": c.name, "path": str(c), "kind": "dir", "size": 0})
+                elif c.suffix.lower() in gisdata.EXTENSIONS:
+                    entries.append({"name": c.name, "path": str(c), "kind": "file", "size": c.stat().st_size})
+            except OSError:
+                continue
+    except PermissionError:
+        raise Problem(403, "PolyGIS cannot read that folder.", code="forbidden") from None
+    parent = str(p.parent) if p not in roots and _within(p.parent, roots) else ""
+    return {"path": str(p), "parent": parent if p not in roots else "", "entries": entries[:2000]}
 
 
 @router.get("/imports/sources", summary="Files waiting in the server ingest folder (admin)")
@@ -88,7 +142,8 @@ async def get_import(import_id: UUID, user=Depends(need()), conn=Depends(get_con
 
 
 @router.post("/projects/{project_id}/imports", summary="Start a large-dataset import from the server (admin)")
-async def start(project_id: UUID, body: StartIn, user=Depends(need("admin", write=True)), conn=Depends(get_conn)):
+async def start(project_id: UUID, body: StartIn, user=Depends(need("viewer")), conn=Depends(get_conn)):
+    _browse_ok(user)
     await _project_org(conn, project_id, user)
     path = _source_path(body.source)
     # Read just the header (fast) to shape the layer and catch CRS/geometry problems before we start.
@@ -103,7 +158,7 @@ async def start(project_id: UUID, body: StartIn, user=Depends(need("admin", writ
         "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, true) RETURNING id",
         (project_id, user["org_id"], body.name[:200], meta["geometry_type"], Jsonb(meta["fields"]),
          Jsonb(L.default_style(meta["geometry_type"], pos)), pos,
-         Jsonb({"filename": body.source, "crs": meta["crs"], "big": True}), user["id"]))
+         Jsonb({"filename": Path(body.source).name, "crs": meta["crs"], "big": True}), user["id"]))
     layer_id = (await cur.fetchone())["id"]
     cur = await conn.execute(
         "INSERT INTO imports (org_id, project_id, layer_id, source, name, status, total, created_by, created_by_name) "

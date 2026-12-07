@@ -274,3 +274,18 @@ cd frontend && npm install && npm run dev
 
 Tests: `cd backend && cp .env.test.example .env.test && python -m pytest` (a `gis_test` database), and
 `cd frontend && npm test`.
+
+## Add data from disk (no upload, no copying)
+
+Set `POLYGIS_BROWSE_ROOTS` to the folders PolyGIS may read, and mount your drives read-only into the container:
+
+```yaml
+environment:
+  POLYGIS_BROWSE_ROOTS: /host/c,/host/d
+volumes:
+  - /mnt/c:/host/c:ro
+  - /mnt/d:/host/d:ro
+```
+
+In the map's left panel, **Add data from disk** lets editors and admins browse those folders and import a file in place.
+Leave it empty on a shared/hosted server.

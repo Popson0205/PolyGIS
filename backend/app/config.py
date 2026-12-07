@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     # Server-side ingest of large (gigabyte / national) datasets: a directory on the server
     # where an admin places files for PolyGIS to stream straight into PostGIS. Empty = disabled.
     ingest_dir: str = ""
+    # Local-disk browsing: comma-separated folders on the server (e.g. your drives mounted read-only into the
+    # container as /host/c,/host/d). When set, people with edit rights can pick files there and import them
+    # in place, without uploading. Leave empty on a shared/hosted server.
+    browse_roots: str = ""
     ingest_batch: int = 50_000                 # features read per batch while streaming a large file
     land_api: str = ""                         # Land Registry's API for linked layers; default: its address from Geohub + /api
     farm_api: str = ""                         # FarmScan's API (its routes start /api/); default: its address from Geohub

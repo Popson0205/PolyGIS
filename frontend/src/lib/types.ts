@@ -15,6 +15,9 @@ export interface ImportJob {
   message?: string | null; created_by_name?: string; created_at?: string; updated_at?: string;
 }
 
+export interface DiskEntry { name: string; path: string; kind: "dir" | "file"; size: number }
+export interface DiskListing { path: string; parent: string | null; entries: DiskEntry[] }
+
 export type GeometryType = "Point" | "LineString" | "Polygon" | "Raster";
 export type VectorType = Exclude<GeometryType, "Raster">;
 export type FieldType = "string" | "integer" | "number" | "boolean" | "date";

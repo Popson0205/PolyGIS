@@ -1,6 +1,6 @@
 import type { LayoutSettings } from "./layout";
 import type { LayoutDoc } from "./layoutDoc";
-import type { OrgImagery, OrgScene, AreaBrief, SightResult, Tracker, TrackingLive, Activity, App, Crs, CrsDef, EarthJob, Field, FieldType, Filter, Geodatabase, GeorefFit, GisMap, Scenario, ScenarioKind, GeorefMethod, GeorefPoint, GeorefSource, ImageryProvider, ImageryRequest, ImageryScene, ImportJob, Labels, Layer, Me, NotebookResult, Project, RasterStyle, Row, Run, Selection, Stats, Style, Tool, VectorType, View, Camera } from "./types";
+import type { OrgImagery, OrgScene, AreaBrief, SightResult, Tracker, TrackingLive, Activity, App, Crs, CrsDef, EarthJob, Field, FieldType, Filter, Geodatabase, GeorefFit, GisMap, Scenario, ScenarioKind, GeorefMethod, GeorefPoint, GeorefSource, ImageryProvider, ImageryRequest, ImageryScene, ImportJob, DiskListing, Labels, Layer, Me, NotebookResult, Project, RasterStyle, Row, Run, Selection, Stats, Style, Tool, VectorType, View, Camera } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public code?: string, public body?: Record<string, unknown>) { super(message); }
@@ -59,6 +59,7 @@ export const api = {
   },
   // Large (gigabyte / national) datasets: ingested server-side from the ingest folder.
   importSources: () => req<{ dir: string; files: { name: string; size: number }[] }>("GET", "/imports/sources"),
+  browseDisk: (path: string) => req<DiskListing>("GET", `/imports/browse?path=${encodeURIComponent(path)}`),
   projectImports: (projectId: string) => req<{ imports: ImportJob[] }>("GET", `/projects/${projectId}/imports`),
   startImport: (projectId: string, b: { source: string; name: string; epsg?: number }) =>
     req<ImportJob>("POST", `/projects/${projectId}/imports`, b),
