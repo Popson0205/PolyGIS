@@ -267,6 +267,11 @@ export function docFrom(saved: unknown, fallback: { center: XY; scale: number; t
   return templateDoc({ ...DEFAULTS, ...fallback, ...s, grid: { ...DEFAULTS.grid, ...(s.grid ?? {}) } } as LayoutSettings);
 }
 
+/** Where a print sheet's unsaved edits are kept in this browser, so a refresh does not lose them. */
+export const sheetDraftKey = (projectId: string, tabId: string) => `polygis-sheet-${projectId}-${tabId}`;
+export const hasSheetDraft = (projectId: string, tabId: string) => { try { return !!localStorage.getItem(sheetDraftKey(projectId, tabId)); } catch { return false; } };
+export const dropSheetDraft = (projectId: string, tabId: string) => { try { localStorage.removeItem(sheetDraftKey(projectId, tabId)); } catch { /* none kept */ } };
+
 /** The map scale one step in (1: a smaller number, the map larger) or out (-1), along the standard scales. */
 export function zoomStep(scale: number, dir: 1 | -1): number {
   const all = [...SCALES].sort((a, b) => a - b);
