@@ -163,3 +163,42 @@ describe("coordinates on every edge", () => {
     expect(t.filter((x) => x.angle === 90 && /N$/.test(x.s)).length).toBeGreaterThan(1);           // left and right edges
   });
 });
+
+describe("zoom and drawing tools", () => {
+  it("steps the map scale along the standard scales, in and out", async () => {
+    const { zoomStep } = await import("./layoutDoc");
+    expect(zoomStep(10000, 1)).toBe(5000); expect(zoomStep(10000, -1)).toBe(25000);
+    expect(zoomStep(12000, 1)).toBe(10000); expect(zoomStep(12000, -1)).toBe(25000);
+    expect(zoomStep(500, 1)).toBe(250); expect(zoomStep(5000000, -1)).toBe(10000000);
+  });
+  it("draws a line, an arrow with heads, a dashed line and an ellipse", async () => {
+    const { makeElement, elementOps } = await import("./layoutDoc");
+    const d = templateDoc(S);
+    const box = { x: 20, y: 20, w: 60, h: 3 };
+    const line = makeElement(d, "line", box) as Extract<ReturnType<typeof makeElement>, { kind: "line" }>;
+    const plain = elementOps(line, d, ctx);
+    expect(plain).toHaveLength(1);
+    const l = plain[0] as Extract<Op, { k: "line" }>;
+    expect(l.pts).toEqual([[20, 21.5], [80, 21.5]]);
+    const arrow = elementOps({ ...line, arrow: "end" }, d, ctx);
+    expect(arrow.filter((o) => o.k === "poly")).toHaveLength(1);
+    const tip = (arrow.find((o) => o.k === "poly") as Extract<Op, { k: "poly" }>).pts[0];
+    expect(tip[0]).toBeCloseTo(80, 6);                                                        // the head's tip is at the end of the line
+    expect(elementOps({ ...line, arrow: "both" }, d, ctx).filter((o) => o.k === "poly")).toHaveLength(2);
+    expect(elementOps({ ...line, reverse: true, arrow: "end" }, d, ctx).find((o) => o.k === "poly")).toMatchObject({ pts: [[20, 21.5], expect.anything(), expect.anything()] });
+    expect((elementOps({ ...line, dashed: true }, d, ctx)[0] as Extract<Op, { k: "line" }>).dash).toBeTruthy();
+    const diag = elementOps({ ...line, dir: "up", x: 0, y: 0, w: 10, h: 10 }, d, ctx)[0] as Extract<Op, { k: "line" }>;
+    expect(diag.pts).toEqual([[0, 10], [10, 0]]);
+    const ell = makeElement(d, "ellipse", { x: 0, y: 0, w: 20, h: 10 });
+    const e = elementOps({ ...ell, fill: "#ff0000" } as never, d, ctx);
+    expect(e[0].k).toBe("poly");
+    const outline = elementOps(ell, d, ctx)[0] as Extract<Op, { k: "line" }>;
+    expect(outline.k).toBe("line"); expect(outline.pts[0][0]).toBeCloseTo(20, 6); expect(outline.pts[18][1]).toBeCloseTo(10, 6);
+    expect(elementOps({ ...ell, border: null } as never, d, ctx)).toEqual([]);
+  });
+  it("keeps lines and ellipses when a saved layout is loaded", () => {
+    const d = templateDoc(S);
+    const back = docFrom(JSON.parse(JSON.stringify({ ...d, elements: [...d.elements, { id: "z", kind: "line", name: "Arrow", x: 1, y: 1, w: 9, h: 3, visible: true, locked: false, dir: "h", reverse: false, color: "#000000", width: 0.5, dashed: false, arrow: "end" }] })), { center: S.center, scale: S.scale, title: "x" });
+    expect(back.elements.some((x) => x.kind === "line")).toBe(true);
+  });
+});

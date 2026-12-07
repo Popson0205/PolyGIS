@@ -3,14 +3,14 @@
  *  Every element turns into the same simple drawing operations as before (layout.ts), so the preview, the PNG and
  *  the PDF still draw them the same way. Pure: no DOM. */
 import {
-  DEFAULTS, fitText, gridOps, growth, legendOps, northOps, pageSize, roughMeasure, sheetFrames, wrap,
+  DEFAULTS, SCALES, fitText, gridOps, growth, legendOps, northOps, pageSize, roughMeasure, sheetFrames, wrap,
   type LayoutContext, type LayoutSettings, type Op, type PageId, type Rect, type XY,
 } from "./layout";
 import type { GridSpec } from "./gridSpec";
 import { customOf, isPageId, type Custom } from "./paper";
 import { barLength, fmt, type BarStyle, type ScaleUnit } from "./scaleUnits";
 
-export type ElKind = "map" | "legend" | "north" | "scalebar" | "text" | "rect";
+export type ElKind = "map" | "legend" | "north" | "scalebar" | "text" | "rect" | "line" | "ellipse";
 export interface Stroke { color: string; width: number }
 interface Base { id: string; kind: ElKind; name: string; x: number; y: number; w: number; h: number; visible: boolean; locked: boolean }
 export interface MapEl extends Base { kind: "map"; mapId?: string | null; center: XY; scale: number; border: Stroke | null; grid: GridSpec }
@@ -19,11 +19,16 @@ export interface NorthEl extends Base { kind: "north"; color: string }
 export interface ScaleBarEl extends Base { kind: "scalebar"; map: string | null; size: number; showScale: boolean; color: string; unit?: ScaleUnit; divisions?: number; style?: BarStyle }
 export interface TextEl extends Base { kind: "text"; text: string; size: number; bold: boolean; color: string; align: "left" | "center" | "right"; fill: string | null; border: Stroke | null }
 export interface RectEl extends Base { kind: "rect"; fill: string | null; border: Stroke | null }
-export type El = MapEl | LegendEl | NorthEl | ScaleBarEl | TextEl | RectEl;
+export type Arrow = "none" | "end" | "both";
+/** A straight line or arrow in its box: across the middle (h, v) or corner to corner (down: top left to bottom right; up: bottom left to top right).
+ *  `reverse` makes it run the other way, so an arrow at the end points back to where it was drawn from. */
+export interface LineEl extends Base { kind: "line"; dir: "h" | "v" | "down" | "up"; reverse: boolean; color: string; width: number; dashed: boolean; arrow: Arrow }
+export interface EllipseEl extends Base { kind: "ellipse"; fill: string | null; border: Stroke | null }
+export type El = MapEl | LegendEl | NorthEl | ScaleBarEl | TextEl | RectEl | LineEl | EllipseEl;
 
 export interface LayoutDoc { v: 2; page: PageId; orientation: "portrait" | "landscape"; dpi: number; custom?: Custom; elements: El[] }
 
-export const KIND_NAMES: Record<ElKind, string> = { map: "Map frame", legend: "Legend", north: "North arrow", scalebar: "Scale bar", text: "Text", rect: "Rectangle" };
+export const KIND_NAMES: Record<ElKind, string> = { map: "Map frame", legend: "Legend", north: "North arrow", scalebar: "Scale bar", text: "Text", rect: "Rectangle", line: "Line", ellipse: "Ellipse" };
 /** Words dynamic text can carry, replaced when the page is drawn. */
 export const TOKENS: [string, string][] = [
   ["{project}", "The project's name"], ["{date}", "Today's date"], ["{author}", "Your name"], ["{org}", "Your organization"],
@@ -62,6 +67,8 @@ export function makeElement(d: LayoutDoc, kind: ElKind, box: Rect, view?: { cent
     case "scalebar": return { ...base, kind, map: null, size: 6.5 * f, showScale: true, color: "#1f2937" };
     case "text": return { ...base, kind, text: text ?? "Text", size: 12 * f, bold: false, color: "#111827", align: "left", fill: null, border: null };
     case "rect": return { ...base, kind, fill: null, border: { color: "#1f2937", width: 0.35 * f } };
+    case "line": return { ...base, kind, dir: "h", reverse: false, color: "#1f2937", width: 0.5 * f, dashed: false, arrow: "none" };
+    case "ellipse": return { ...base, kind, fill: null, border: { color: "#1f2937", width: 0.35 * f } };
   }
 }
 
@@ -76,6 +83,8 @@ export function defaultSize(d: LayoutDoc, kind: ElKind): [number, number] {
     case "scalebar": return [60 * f, 10 * f];
     case "text": return [70 * f, 9 * f];
     case "rect": return [50 * f, 30 * f];
+    case "line": return [40 * f, 3];
+    case "ellipse": return [40 * f, 28 * f];
   }
 }
 
@@ -118,6 +127,38 @@ function frameOps(e: { x: number; y: number; w: number; h: number; fill: string 
   return [{ k: "rect", x: e.x, y: e.y, w: e.w, h: e.h, fill: e.fill ?? undefined, stroke: e.border?.color, lw: e.border?.width }];
 }
 
+/** A line or arrow: the line stops short of an arrowhead so its round end does not poke past the tip. */
+function lineOps(e: LineEl): Op[] {
+  const cx = e.x + e.w / 2, cy = e.y + e.h / 2;
+  let [p0, p1]: [XY, XY] = e.dir === "h" ? [[e.x, cy], [e.x + e.w, cy]] : e.dir === "v" ? [[cx, e.y], [cx, e.y + e.h]]
+    : e.dir === "down" ? [[e.x, e.y], [e.x + e.w, e.y + e.h]] : [[e.x, e.y + e.h], [e.x + e.w, e.y]];
+  if (e.reverse) [p0, p1] = [p1, p0];
+  const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+  if (len < 0.01) return [];
+  const u: XY = [(p1[0] - p0[0]) / len, (p1[1] - p0[1]) / len], n: XY = [-u[1], u[0]];
+  const head = Math.min(len / 2, Math.max(2.5, e.width * 5)), half = head * 0.36;
+  const startHead = e.arrow === "both", endHead = e.arrow !== "none";
+  const a: XY = startHead ? [p0[0] + u[0] * head * 0.8, p0[1] + u[1] * head * 0.8] : p0;
+  const b: XY = endHead ? [p1[0] - u[0] * head * 0.8, p1[1] - u[1] * head * 0.8] : p1;
+  const dash: [number, number] | undefined = e.dashed ? [Math.max(2, e.width * 4), Math.max(1.2, e.width * 2.5)] : undefined;
+  const ops: Op[] = [{ k: "line", pts: [a, b], stroke: e.color, lw: e.width, ...(dash ? { dash } : {}) }];
+  const tip = (at: XY, dir: number) => {
+    const base: XY = [at[0] - u[0] * head * dir, at[1] - u[1] * head * dir];
+    ops.push({ k: "poly", pts: [at, [base[0] + n[0] * half, base[1] + n[1] * half], [base[0] - n[0] * half, base[1] - n[1] * half]], fill: e.color });
+  };
+  if (endHead) tip(p1, 1);
+  if (startHead) tip(p0, -1);
+  return ops;
+}
+
+function ellipseOps(e: EllipseEl): Op[] {
+  if (!e.fill && !e.border) return [];
+  const rx = e.w / 2, ry = e.h / 2, cx = e.x + rx, cy = e.y + ry;
+  const pts: XY[] = Array.from({ length: 73 }, (_, i) => [cx + rx * Math.cos((i / 72) * Math.PI * 2), cy + ry * Math.sin((i / 72) * Math.PI * 2)]);
+  return e.fill ? [{ k: "poly", pts, fill: e.fill, stroke: e.border?.color, lw: e.border?.width }]
+    : [{ k: "line", pts, stroke: e.border!.color, lw: e.border!.width }];
+}
+
 /** What one element draws. */
 export function elementOps(e: El, d: LayoutDoc, ctx: LayoutContext): Op[] {
   const measure = ctx.measure ?? roughMeasure;
@@ -155,6 +196,8 @@ export function elementOps(e: El, d: LayoutDoc, ctx: LayoutContext): Op[] {
       return [...frameOps(e), ...shown.map((s, i): Op => ({ k: "text", x, y: e.y + pad + i * lh, s, pt: e.size, bold: e.bold, color: e.color, align: e.align, base: "top" }))];
     }
     case "rect": return frameOps(e);
+    case "line": return lineOps(e);
+    case "ellipse": return ellipseOps(e);
   }
 }
 
@@ -222,6 +265,13 @@ export function docFrom(saved: unknown, fallback: { center: XY; scale: number; t
       elements: s.elements.filter((e) => e && typeof e === "object" && e.kind in KIND_NAMES) };
   }
   return templateDoc({ ...DEFAULTS, ...fallback, ...s, grid: { ...DEFAULTS.grid, ...(s.grid ?? {}) } } as LayoutSettings);
+}
+
+/** The map scale one step in (1: a smaller number, the map larger) or out (-1), along the standard scales. */
+export function zoomStep(scale: number, dir: 1 | -1): number {
+  const all = [...SCALES].sort((a, b) => a - b);
+  if (dir > 0) return [...all].reverse().find((v) => v < scale * 0.999) ?? Math.max(50, Math.round(scale / 2));
+  return all.find((v) => v > scale * 1.001) ?? Math.round(scale * 2);
 }
 
 // ---------- moving things about ----------

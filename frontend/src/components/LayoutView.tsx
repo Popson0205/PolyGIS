@@ -1,16 +1,17 @@
 import type { Map as MapLibre } from "maplibre-gl";
 import {
   BringToFront, Braces, ChevronDown, ChevronUp, Compass, Copy, Eye, EyeOff, FileDown, Grid3x3, Hand, Image as ImageIcon, LayoutTemplate, LocateFixed,
-  Lock, LockOpen, Map as MapIcon, Printer, Redo2, Ruler, Save, SendToBack, Square, Trash2, Type, Undo2, X,
+  Circle, Lock, LockOpen, Map as MapIcon, MoveUpRight, Printer, Redo2, Ruler, Save, SendToBack, Slash, Square, Trash2, Type, Undo2, X, ZoomIn, ZoomOut,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError, api, type SavedLayout } from "../lib/api";
 import { fromLngLat } from "../lib/coords";
 import { DEFAULTS, SCALES, frameProjection, growth, mapPixels, roundScale, type LayoutContext, type LayoutSettings, type PageId, type Rect, type XY } from "../lib/layout";
 import {
-  KIND_NAMES, TOKENS, composeDoc, defaultSize, docFrom, docSize, makeElement, mapFor, mapsOf, newId, resizeBox, snap, snapLines, templateDoc,
-  type El, type ElKind, type Handle, type LayoutDoc, type MapEl, type Stroke,
+  KIND_NAMES, TOKENS, composeDoc, defaultSize, docFrom, docSize, freshName, makeElement, mapFor, mapsOf, newId, resizeBox, snap, snapLines, templateDoc,
+  type El, type ElKind, type Handle, type LayoutDoc, type LineEl, type MapEl, type Stroke,
 } from "../lib/layoutDoc";
+import { zoomStep } from "../lib/layoutDoc";
 import { canvasMeasure, drawCanvas, drawPdf, type MapPictures } from "../lib/layoutRender";
 import { GRID_FORMATS, GRID_KINDS, GRID_STYLES, gridSettings, type GridKind, type GridSpec, type GridStyle } from "../lib/gridSpec";
 import { CUSTOM_MAX, CUSTOM_MIN, PAGE_GROUPS, customOf, pageLabel } from "../lib/paper";
@@ -31,7 +32,7 @@ const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 function KindIcon({ kind }: { kind: ElKind }) {
   const p = { size: 15, "aria-hidden": true, className: "lv-ico" } as const;
   return kind === "map" ? <MapIcon {...p} /> : kind === "legend" ? <Rows size={15} className="lv-ico" /> : kind === "north" ? <Compass {...p} />
-    : kind === "scalebar" ? <Ruler {...p} /> : kind === "text" ? <Type {...p} /> : <Square {...p} />;
+    : kind === "scalebar" ? <Ruler {...p} /> : kind === "text" ? <Type {...p} /> : kind === "line" ? <Slash {...p} /> : kind === "ellipse" ? <Circle {...p} /> : <Square {...p} />;
 }
 function Rows(props: React.SVGProps<SVGSVGElement> & { size?: number }) {          // a legend: symbols beside lines of text
   const s = props.size ?? 24;
@@ -297,7 +298,15 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
     if (drag.kind === "draw") {
       const [a, b] = [drag.start, drag.now];
       let r: Rect = { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(b[0] - a[0]), h: Math.abs(b[1] - a[1]) };
-      if (r.w * k < 8 || r.h * k < 8) { const [w, h] = defaultSize(doc, drag.tool); r = { x: a[0] - w / 2, y: a[1] - h / 2, w, h }; }       // a click: the usual size
+      let line: { dir: "h" | "v" | "down" | "up"; reverse: boolean } | null = null;
+      if (drag.tool === "line" && Math.hypot(r.w, r.h) * k >= 8) {         // a line goes the way it was dragged: across, up and down, or corner to corner
+        const dx = b[0] - a[0], dy = b[1] - a[1];
+        const dir = Math.abs(dy) < Math.abs(dx) * 0.2 ? "h" : Math.abs(dx) < Math.abs(dy) * 0.2 ? "v" : dx * dy >= 0 ? "down" : "up";
+        line = { dir, reverse: dir === "h" ? dx < 0 : dir === "v" ? dy < 0 : dx < 0 };
+        if (dir === "h") r = { x: r.x, y: a[1] - 1.5, w: r.w, h: 3 };
+        else if (dir === "v") r = { x: a[0] - 1.5, y: r.y, w: 3, h: r.h };
+        r = { ...r, w: Math.max(3, r.w), h: Math.max(3, r.h) };
+      } else if (r.w * k < 8 || r.h * k < 8) { const [w, h] = defaultSize(doc, drag.tool); r = { x: a[0] - w / 2, y: a[1] - h / 2, w, h }; }       // a click: the usual size
       r = { x: r1(Math.max(0, Math.min(pw - r.w, r.x))), y: r1(Math.max(0, Math.min(ph - r.h, r.y))), w: r1(Math.min(r.w, pw)), h: r1(Math.min(r.h, ph)) };
       const c = map.getCenter();
       const chosen = drag.mapId ? gisMaps.find((g) => g.id === drag.mapId) : undefined;
@@ -307,6 +316,7 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
         ? { center: ctr, scale: other ? scaleToFitView(map, r.w, other.view) : scaleToFit(map, r.w), mapId: drag.mapId ?? mapId }
         : undefined, drag.text);
       if (el.kind === "map" && chosen) el.name = `${chosen.name} map`;
+      if (el.kind === "line") { if (line) Object.assign(el, line); if (drag.text === "arrow") { el.arrow = "end"; el.name = freshName(doc, "line").replace("Line", "Arrow"); } }
       setDoc((d) => ({ ...d, elements: [...d.elements, el] }));
       setSel([el.id]); setTool(null);
     } else if (drag.kind === "pan") {
@@ -335,11 +345,15 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
     if (next && next !== m.scale) change(id, { scale: next });
   };
   const wheelAt = useRef(0);
+  /** The page's zoom, one step in (1) or out (-1). */
+  const pageZoom = (dir: 1 | -1) => {
+    const now = Math.round((k / PX_PER_MM_100) * 100);
+    setZoom(dir > 0 ? ZOOMS.find((z) => z > now + 1) ?? 400 : [...ZOOMS].reverse().find((z) => z < now - 1) ?? 25);
+  };
   const onWheel = (e: React.WheelEvent) => {
     if (e.ctrlKey || e.metaKey) {                                // the page's zoom
       e.preventDefault();
-      const pct = Math.round((k / PX_PER_MM_100) * 100);
-      setZoom(e.deltaY < 0 ? ZOOMS.find((z) => z > pct + 1) ?? 400 : [...ZOOMS].reverse().find((z) => z < pct - 1) ?? 25);
+      pageZoom(e.deltaY < 0 ? 1 : -1);
       return;
     }
     if (!active || hit(at(e))?.id !== active || Date.now() - wheelAt.current < 180) return;
@@ -554,11 +568,16 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
               { label: "Credits", onSelect: () => insert("text", "{credits}") },
             ]} />
           <Tb icon={<Square />} label="Rectangle" on={tool?.kind === "rect"} onClick={() => insert("rect")} />
+          <Tb icon={<Circle />} label="Ellipse" on={tool?.kind === "ellipse"} onClick={() => insert("ellipse")} title="Draw a circle or ellipse on the page" />
+          <Tb icon={<Slash />} label="Line" on={tool?.kind === "line" && !tool.text} onClick={() => insert("line")} title="Draw a line: across, up and down, or corner to corner" />
+          <Tb icon={<MoveUpRight />} label="Arrow" on={tool?.kind === "line" && tool.text === "arrow"} onClick={() => insert("line", "arrow")} title="Draw an arrow, from its tail to its head" />
         </Group>
         <Group name="Map frame">
           <Tb icon={<Hand />} label={active ? "Done" : "Navigate"} on={!!active} disabled={!shownMap}
             onClick={() => (active ? setActive(null) : shownMap && (setActive(shownMap.id), setSel([shownMap.id])))} title="Move and scale the map inside its frame (or double-click the frame)" />
           <Tb icon={<Grid3x3 />} label="Grid" on={!!shownMap?.grid.on} disabled={!shownMap} onClick={() => shownMap && change(shownMap.id, { grid: { ...shownMap.grid, on: !shownMap.grid.on } })} />
+          <Tb icon={<ZoomIn />} label="Zoom in" disabled={!shownMap || shownMap.locked} onClick={() => shownMap && change(shownMap.id, { scale: zoomStep(shownMap.scale, 1) })} title="Show the map in the frame closer: the next scale down" />
+          <Tb icon={<ZoomOut />} label="Zoom out" disabled={!shownMap || shownMap.locked} onClick={() => shownMap && change(shownMap.id, { scale: zoomStep(shownMap.scale, -1) })} title="Show more of the map in the frame: the next scale up" />
           <Tb icon={<LocateFixed />} label="Map's view" disabled={!shownMap} onClick={() => shownMap && useView(shownMap.id)} title="Show what the map shows now" />
         </Group>
         <Group name="Arrange">
@@ -662,6 +681,8 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
           <select value={SCALES.includes(shownMap.scale) ? shownMap.scale : ""} onChange={(e) => e.target.value && change(shownMap.id, { scale: Number(e.target.value) })} aria-label={`Scale of ${shownMap.name}`}>
             {!SCALES.includes(shownMap.scale) && <option value="">1:{shownMap.scale.toLocaleString("en-GB")}</option>}
             {SCALES.map((v) => <option key={v} value={v}>1:{v.toLocaleString("en-GB")}</option>)}</select></label> : <span className="ws-muted">No map frame</span>}
+        <IconButton label="Zoom the page out" onClick={() => pageZoom(-1)}><ZoomOut size={15} /></IconButton>
+        <IconButton label="Zoom the page in" onClick={() => pageZoom(1)}><ZoomIn size={15} /></IconButton>
         <label className="lv-zoom">Zoom<select value={zoom === "fit" ? "fit" : String(zoom)} onChange={(e) => setZoom(e.target.value === "fit" ? "fit" : Number(e.target.value))}>
           <option value="fit">Whole page ({pct}%)</option>{ZOOMS.map((z) => <option key={z} value={z}>{z}%</option>)}</select></label>
         <span className="lv-pos" aria-live="off">{cursor ? `${cursor[0].toFixed(1)}, ${cursor[1].toFixed(1)} mm` : ""}</span>
@@ -865,6 +886,25 @@ function ElementForm({ el, doc, gisMaps, mapId, onChange, onView, onNavigate }: 
         </div>
         <FillField label="Background" value={el.fill} onChange={(fill) => onChange({ fill })} />
         <StrokeField label="Border" value={el.border} width={0.2} onChange={(border) => onChange({ border })} />
+      </fieldset>}
+      {el.kind === "line" && <fieldset className="lo-set"><legend>{el.arrow === "none" ? "Line" : "Arrow"}</legend>
+        <div className="ws-row">
+          <label className="ws-f">Colour<input type="color" value={el.color} onChange={(e) => onChange({ color: e.target.value })} /></label>
+          <Num label="Width" value={Math.round(el.width * 100) / 100} min={0.05} step={0.05} onChange={(width) => onChange({ width })} />
+        </div>
+        <label className="ws-f">Arrowheads<select value={el.arrow} onChange={(e) => onChange({ arrow: e.target.value as LineEl["arrow"] })}>
+          <option value="none">None</option><option value="end">At the end</option><option value="both">At both ends</option></select></label>
+        <label className="ws-f">Direction<select value={el.dir} onChange={(e) => onChange({ dir: e.target.value as LineEl["dir"] })}>
+          <option value="h">Across</option><option value="v">Up and down</option><option value="down">Diagonal, top left to bottom right</option><option value="up">Diagonal, bottom left to top right</option></select></label>
+        <div className="ws-row">
+          <label className="lo-check"><input type="checkbox" checked={el.dashed} onChange={(e) => onChange({ dashed: e.target.checked })} />Dashed</label>
+          <label className="lo-check"><input type="checkbox" checked={el.reverse} onChange={(e) => onChange({ reverse: e.target.checked })} />Reverse the way it runs</label>
+        </div>
+      </fieldset>}
+      {el.kind === "ellipse" && <fieldset className="lo-set"><legend>Ellipse</legend>
+        <FillField label="Fill" value={el.fill} onChange={(fill) => onChange({ fill })} />
+        <StrokeField label="Outline" value={el.border} width={0.35} onChange={(border) => onChange({ border })} />
+        <p className="ws-muted">Make the box as wide as it is tall for a circle.</p>
       </fieldset>}
       {el.kind === "rect" && <fieldset className="lo-set"><legend>Rectangle</legend>
         <FillField label="Fill" value={el.fill} onChange={(fill) => onChange({ fill })} />
