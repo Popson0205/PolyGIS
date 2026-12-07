@@ -52,6 +52,10 @@ export function scaleToFit(map: MapLibre, frameW: number) {
   const exact = (groundW / frameW) * 1000;
   return SCALES.find((x) => x >= exact * 0.98) ?? roundScale(exact);
 }
+/** The desktop app (Electron) has no window.prompt: it throws. Ask in the browser; in the app, use the suggested name. */
+function askName(message: string, fallback: string): string | null {
+  try { return window.prompt(message, fallback); } catch { return fallback; }
+}
 /** The scale that fits another map's own saved view into a frame `frameW` mm wide (the open map's size stands in for the screen). */
 function scaleToFitView(map: MapLibre, frameW: number, view: { center?: [number, number]; zoom?: number }) {
   if (view.zoom == null) return scaleToFit(map, frameW);
@@ -520,7 +524,7 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
         setCurrent(u); setSaved((x) => [u, ...x.filter((y) => y.id !== u.id)]); onSaved?.(u);
         toast(`${u.name} saved.`, "success");
       } else {
-        const name = window.prompt("Name for this print sheet", current ? `${current.name} (copy)` : `${project.name}, ${doc.page} ${doc.orientation}`);
+        const name = askName("Name for this print sheet", current ? `${current.name} (copy)` : `${project.name}, ${doc.page} ${doc.orientation}`);
         if (!name?.trim()) return;
         const c = await api.createLayout(project.id, name.trim(), doc);
         setCurrent(c); setSaved((x) => [c, ...x]); onSaved?.(c);
