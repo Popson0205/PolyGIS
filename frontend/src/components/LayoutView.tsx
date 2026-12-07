@@ -923,7 +923,7 @@ function PageOptions({ withSize = false }: { withSize?: boolean }) {
 }
 
 function PageForm({ doc, onPage, onChoose, onDpi }: { doc: LayoutDoc; onPage: (p: Partial<Pick<LayoutDoc, "page" | "orientation" | "custom">>, rescale: boolean) => void; onChoose: (id: string, rescale: boolean) => void; onDpi: (d: number) => void }) {
-  const [rescale, setRescale] = useState(true);
+  const [rescale, setRescale] = useState(false);
   const px = mapsOf(doc)[0] ? mapPixels(mapsOf(doc)[0], doc.dpi) : null;
   return (
     <div className="ws-form">
