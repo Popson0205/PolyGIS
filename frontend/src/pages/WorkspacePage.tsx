@@ -1,7 +1,7 @@
 import maplibregl, { type Map as MapLibre, type MapGeoJSONFeature } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import {
-  ArrowLeftRight, Box, BarChart3, ChevronDown, CloudFog, FlaskConical, CloudOff, CloudSun, Contrast, Earth, Focus, Gauge, Haze, MapPinned, PaintBucket, Palette, Sparkles, SunMedium, Flame, Layers3, Leaf, LineChart, Map as MapIcon, Sprout, Table2, Thermometer, ChevronRight, ChevronUp, CircleDot, CircleStop, Combine, Download, Droplets, Eraser, FilePlus2, Globe2, Grid3x3,
+  ArrowLeftRight, HardDrive, Box, BarChart3, ChevronDown, CloudFog, FlaskConical, CloudOff, CloudSun, Contrast, Earth, Focus, Gauge, Haze, MapPinned, PaintBucket, Palette, Sparkles, SunMedium, Flame, Layers3, Leaf, LineChart, Map as MapIcon, Sprout, Table2, Thermometer, ChevronRight, ChevronUp, CircleDot, CircleStop, Combine, Download, Droplets, Eraser, FilePlus2, Globe2, Grid3x3,
   LandPlot, Lasso, Layers, Link2, ListFilter, LocateFixed, Magnet, Maximize, Merge, Mountain, MousePointerClick, PanelLeftOpen,
   PanelRightClose, PanelRightOpen, Printer, FolderTree, Crosshair, Grid2x2, ListPlus, Shield, Compass, Radar, MoveUpRight, Route, Orbit, Eye, ScanEye, Sun, MountainSnow, Shapes, ClipboardList, Activity, Target, Radio, Play, BellRing, Satellite, Ruler, UploadCloud, Scissors, SlidersHorizontal, Spline, SquarePen, Trash2, TrendingUp, Undo2, Waves, Workflow, Wrench, ZoomIn, Hand, Maximize2, Scan, Video, Minimize2, Moon, Database, PenLine, Image as ImageIcon, TerminalSquare, HardDriveDownload, FolderInput,
 } from "lucide-react";
@@ -1053,6 +1053,7 @@ export default function WorkspacePage({ me, onSignOut }: { me: Me; onSignOut: ()
             </Group>
             <Group name="Layer">
               <Tb onClick={() => setDialog("add")} icon={<FilePlus2 />} label="Add data" disabled={!canEdit} />
+              <Tb onClick={() => { setCoordsOpen(false); setSightOpen(false); setSymbolsOpen(false); setBriefOpen(false); setTrackingOpen(false); setProvidersOpen(false); setGdbOpen(false); setCamerasOpen(false); setScenariosOpen(false); setNotebookOpen(false); setEarth({ open: false, start: null }); setGp({ open: false, start: null, query: "" }); setCatalogOpen(true); setRightOpen(true); }} icon={<HardDrive />} label="From disk" disabled={!canEdit} />
             </Group>
             <Group name="Project">
               <Tb on={catalogOpen && rightOpen} onClick={() => { if (catalogOpen) { setCatalogOpen(false); } else { setCoordsOpen(false); setSightOpen(false); setSymbolsOpen(false); setBriefOpen(false); setTrackingOpen(false); setProvidersOpen(false); setGdbOpen(false); setCatalogOpen(true); setRightOpen(true); } }} icon={<FolderTree />} label="Library" />
@@ -1082,6 +1083,7 @@ export default function WorkspacePage({ me, onSignOut }: { me: Me; onSignOut: ()
           <div className="ws-mode-tools" data-mode="insert" hidden={tab !== "insert"}>
             <Group name="Data">
               <Tb onClick={() => setDialog("add")} icon={<FilePlus2 />} label="Add data" disabled={!canEdit} />
+              <Tb onClick={() => { setCoordsOpen(false); setSightOpen(false); setSymbolsOpen(false); setBriefOpen(false); setTrackingOpen(false); setProvidersOpen(false); setGdbOpen(false); setCamerasOpen(false); setScenariosOpen(false); setNotebookOpen(false); setEarth({ open: false, start: null }); setGp({ open: false, start: null, query: "" }); setCatalogOpen(true); setRightOpen(true); }} icon={<HardDrive />} label="From disk" disabled={!canEdit} />
               <Tb onClick={() => setDialog("new")} icon={<Layers />} label="New layer" disabled={!canEdit} />
               <Tb onClick={() => setDialog("linked")} icon={<Link2 />} label="Linked layer" disabled={!canEdit} />
               <Tb onClick={() => setDialog("export")} icon={<Download />} label="Export layer" disabled={!active || active.geometry_type === "Raster"} />
