@@ -3,7 +3,7 @@ import {
   BringToFront, Braces, ChevronDown, ChevronUp, Compass, Copy, Eye, EyeOff, FileDown, Grid3x3, Hand, Image as ImageIcon, LayoutTemplate, LocateFixed,
   Lock, LockOpen, Map as MapIcon, Printer, Redo2, Ruler, Save, SendToBack, Square, Trash2, Type, Undo2, X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError, api, type SavedLayout } from "../lib/api";
 import { fromLngLat } from "../lib/coords";
 import { DEFAULTS, SCALES, frameProjection, growth, mapPixels, roundScale, type LayoutContext, type LayoutSettings, type PageId, type Rect, type XY } from "../lib/layout";
@@ -19,7 +19,7 @@ import { basemapStyle } from "../lib/mapstyle";
 import { printableStyle, renderMap, styleOfMap } from "../lib/printMap";
 import type { CrsDef, GisMap, Layer, Me, Project } from "../lib/types";
 import { Group, Tb, RibbonBody } from "./Ribbon";
-import { Button, ErrorText, IconButton, Menu, useToast } from "./ui";
+import { Button, ErrorText, IconButton, PopMenu, useToast, type PopItem } from "./ui";
 
 interface Picture { canvas: HTMLCanvasElement; key: string; center: XY; scale: number; w: number; h: number }
 type Drag =
@@ -535,26 +535,24 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
       <RibbonBody label="Print studio tools" className="lv-ribbon">
         <Group name="Insert">
           {gisMaps.length > 1
-            ? <Menu label="Which map should the frame show?" align="start" className={tool?.kind === "map" ? "is-on" : ""}
+            ? <ToolMenu label="Which map should the frame show?" on={tool?.kind === "map"}
                 trigger={<span className="ws-tb"><span aria-hidden="true" className="ws-tb-icon"><MapIcon /></span>Map frame<ChevronDown size={12} aria-hidden="true" /></span>}
-                items={[{ label: "Which map should the frame show?", disabled: true, onSelect: () => undefined }, { label: "", divider: true, onSelect: () => undefined },
-                  ...gisMaps.map((g) => ({ label: g.id === mapId ? `${g.name} (open)` : g.name, checked: tool?.kind === "map" && tool.mapId === g.id, onSelect: () => insert("map", undefined, g.id) }))]} />
+                items={[{ label: "Draw which map?", disabled: true }, { label: "", divider: true },
+                  ...gisMaps.map((g) => ({ label: g.id === mapId ? `${g.name} (open)` : g.name, icon: <MapIcon size={15} />, checked: tool?.kind === "map" && tool.mapId === g.id, onSelect: () => insert("map", undefined, g.id) }))]} />
             : <Tb icon={<MapIcon />} label="Map frame" on={tool?.kind === "map"} onClick={() => insert("map")} title="Draw a map frame on the page" />}
           <Tb icon={<Rows />} label="Legend" on={tool?.kind === "legend"} onClick={() => insert("legend")} />
           <Tb icon={<Compass />} label="North arrow" on={tool?.kind === "north"} onClick={() => insert("north")} />
           <Tb icon={<Ruler />} label="Scale bar" on={tool?.kind === "scalebar"} onClick={() => insert("scalebar")} />
           <Tb icon={<Type />} label="Text" on={tool?.kind === "text" && !tool.text} onClick={() => insert("text")} />
-          <div className="lv-tb-menu">
-            <Menu label="Dynamic text" align="start" trigger={<span className="ws-tb"><span aria-hidden="true" className="ws-tb-icon"><Braces /></span>Dynamic text<ChevronDown size={12} aria-hidden="true" /></span>}
-              items={[
-                { label: "Title (project name)", onSelect: () => insert("text", "{project}") },
-                { label: "Date", onSelect: () => insert("text", "Printed {date}") },
-                { label: "Author", onSelect: () => insert("text", "{author}, {org}") },
-                { label: "Map scale", onSelect: () => insert("text", "Scale {scale}") },
-                { label: "Coordinate system", onSelect: () => insert("text", "Coordinate system: {crs}") },
-                { label: "Credits", onSelect: () => insert("text", "{credits}") },
-              ]} />
-          </div>
+          <ToolMenu label="Dynamic text" trigger={<span className="ws-tb"><span aria-hidden="true" className="ws-tb-icon"><Braces /></span>Dynamic text<ChevronDown size={12} aria-hidden="true" /></span>}
+            items={[
+              { label: "Title (project name)", onSelect: () => insert("text", "{project}") },
+              { label: "Date", onSelect: () => insert("text", "Printed {date}") },
+              { label: "Author", onSelect: () => insert("text", "{author}, {org}") },
+              { label: "Map scale", onSelect: () => insert("text", "Scale {scale}") },
+              { label: "Coordinate system", onSelect: () => insert("text", "Coordinate system: {crs}") },
+              { label: "Credits", onSelect: () => insert("text", "{credits}") },
+            ]} />
           <Tb icon={<Square />} label="Rectangle" on={tool?.kind === "rect"} onClick={() => insert("rect")} />
         </Group>
         <Group name="Map frame">
@@ -581,17 +579,15 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
           <label className="ws-tb-select">Size<select value={doc.page} onChange={(e) => choosePage(e.target.value, true)}><PageOptions /></select></label>
           <label className="ws-tb-select">Orientation<select value={doc.orientation} onChange={(e) => setPage({ orientation: e.target.value as LayoutDoc["orientation"] }, true)}>
             <option value="landscape">Landscape</option><option value="portrait">Portrait</option></select></label>
-          <div className="lv-tb-menu">
-            <Menu label="Templates" align="start" trigger={<span className="ws-tb"><span aria-hidden="true" className="ws-tb-icon"><LayoutTemplate /></span>Template<ChevronDown size={12} aria-hidden="true" /></span>}
-              items={[
+          <ToolMenu label="Templates" trigger={<span className="ws-tb"><span aria-hidden="true" className="ws-tb-icon"><LayoutTemplate /></span>Template<ChevronDown size={12} aria-hidden="true" /></span>}
+            items={[
                 { label: "Legend at the side", onSelect: () => fromTemplate({ legend: "side" }) },
                 { label: "Legend inside the map", onSelect: () => fromTemplate({ legend: "inside" }) },
                 { label: "Map with grid", onSelect: () => fromTemplate({ legend: "side", grid: { on: true, interval: null, labels: true } }) },
                 { label: "Map only", onSelect: () => fromTemplate({ legend: "none", footer: false, north: true, scalebar: true }) },
-                { divider: true, label: "-", onSelect: () => undefined },
+                { divider: true, label: "-" },
                 { label: "Blank page", onSelect: () => { if (!doc.elements.length || window.confirm("Clear the page? Undo brings it back.")) { setDoc((d) => ({ ...d, elements: [] })); setSel([]); } } },
               ]} />
-          </div>
         </Group>
         <Group name="Edit">
           <Tb icon={<Undo2 />} label="Undo" disabled={!undo.current.length} onClick={back} />
@@ -694,6 +690,21 @@ function RulerAxis({ axis, k, len, origin, size, at }: { axis: "x" | "y"; k: num
         {at != null && (axis === "x" ? <line className="lv-ruler-at" x1={origin + at * k} x2={origin + at * k} y1={0} y2={size} />
           : <line className="lv-ruler-at" y1={origin + at * k} y2={origin + at * k} x1={0} x2={size} />)}
       </svg>
+    </div>
+  );
+}
+
+/** A toolbar button that opens a menu under itself. The menu is drawn on the screen, not inside the ribbon, which clips what is
+ *  larger than its own strip. */
+function ToolMenu({ label, trigger, items, on }: { label: string; trigger: ReactNode; items: PopItem[]; on?: boolean }) {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  return (
+    <div className={`lv-tb-menu${on ? " is-on" : ""}`}>
+      <div className="menu-wrap">
+        <button type="button" className="ib" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={!!at}
+          onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt(at ? null : { x: r.left, y: r.bottom + 2 }); }}>{trigger}</button>
+      </div>
+      {at && <PopMenu x={at.x} y={at.y} label={label} items={items} onClose={() => setAt(null)} />}
     </div>
   );
 }
