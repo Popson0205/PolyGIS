@@ -6,12 +6,15 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, type SavedLayout } from "../lib/api";
 import { fromLngLat } from "../lib/coords";
-import { DEFAULTS, PAGES, SCALES, frameProjection, mapPixels, roundScale, type LayoutContext, type LayoutSettings, type PageId, type Rect, type XY } from "../lib/layout";
+import { DEFAULTS, SCALES, frameProjection, growth, mapPixels, roundScale, type LayoutContext, type LayoutSettings, type PageId, type Rect, type XY } from "../lib/layout";
 import {
   KIND_NAMES, TOKENS, composeDoc, defaultSize, docFrom, docSize, makeElement, mapFor, mapsOf, newId, resizeBox, snap, snapLines, templateDoc,
   type El, type ElKind, type Handle, type LayoutDoc, type MapEl, type Stroke,
 } from "../lib/layoutDoc";
 import { canvasMeasure, drawCanvas, drawPdf, type MapPictures } from "../lib/layoutRender";
+import { GRID_FORMATS, GRID_KINDS, GRID_STYLES, gridSettings, type GridKind, type GridSpec, type GridStyle } from "../lib/gridSpec";
+import { CUSTOM_MAX, CUSTOM_MIN, PAGE_GROUPS, customOf, pageLabel } from "../lib/paper";
+import { BAR_STYLES, SCALE_UNITS, type BarStyle, type ScaleUnit } from "../lib/scaleUnits";
 import { basemapStyle } from "../lib/mapstyle";
 import { printableStyle, renderMap, styleOfMap } from "../lib/printMap";
 import type { CrsDef, GisMap, Layer, Me, Project } from "../lib/types";
@@ -352,16 +355,21 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
     });
   };
   const nudge = (dx: number, dy: number) => setDoc((d) => ({ ...d, elements: d.elements.map((e) => (sel.includes(e.id) && !e.locked ? ({ ...e, x: r1(e.x + dx), y: r1(e.y + dy) } as El) : e)) }));
-  const setPage = (p: Partial<Pick<LayoutDoc, "page" | "orientation">>, rescale: boolean) => setDoc((d) => {
+  const setPage = (p: Partial<Pick<LayoutDoc, "page" | "orientation" | "custom">>, rescale: boolean) => setDoc((d) => {
     const [ow, oh] = docSize(d), n = { ...d, ...p }, [nw, nh] = docSize(n);
     if (!rescale) return n;
     const sx = nw / ow, sy = nh / oh;
     return { ...n, elements: n.elements.map((e) => ({ ...e, x: r1(e.x * sx), y: r1(e.y * sy), w: r1(e.w * sx), h: r1(e.h * sy) }) as El) };
   });
+  /** A standard size, or "Custom" (starting from the page's present size). */
+  const choosePage = (id: string, rescale: boolean) => {
+    if (id === "Custom") { const [w, h] = docSize(doc); setPage({ page: "Custom", custom: customOf(w, h) }, rescale); }
+    else setPage({ page: id as PageId, custom: undefined }, rescale);
+  };
   const fromTemplate = (t: Partial<LayoutSettings>) => {
     if (doc.elements.length && !window.confirm("Replace everything on the page with this template? Undo brings it back.")) return;
     const m = mapsOf(doc)[0];
-    const d = templateDoc({ ...DEFAULTS, page: doc.page, orientation: doc.orientation, dpi: doc.dpi, title: project.name, center: m?.center ?? [map.getCenter().lng, map.getCenter().lat],
+    const d = templateDoc({ ...DEFAULTS, page: doc.page, orientation: doc.orientation, dpi: doc.dpi, custom: doc.custom, title: project.name, center: m?.center ?? [map.getCenter().lng, map.getCenter().lat],
       scale: m?.scale ?? 10000, ...t });
     const keep = m?.mapId ?? mapId;
     setDoc(keep ? { ...d, elements: d.elements.map((e) => (e.kind === "map" ? { ...e, mapId: keep } : e)) } : d); setSel([]); setActive(null);
@@ -547,7 +555,7 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
           </div>
         </Group>
         <Group name="Page">
-          <label className="ws-tb-select">Size<select value={doc.page} onChange={(e) => setPage({ page: e.target.value as PageId }, true)}>{Object.keys(PAGES).map((p) => <option key={p}>{p}</option>)}</select></label>
+          <label className="ws-tb-select">Size<select value={doc.page} onChange={(e) => choosePage(e.target.value, true)}><PageOptions /></select></label>
           <label className="ws-tb-select">Orientation<select value={doc.orientation} onChange={(e) => setPage({ orientation: e.target.value as LayoutDoc["orientation"] }, true)}>
             <option value="landscape">Landscape</option><option value="portrait">Portrait</option></select></label>
           <div className="lv-tb-menu">
@@ -625,7 +633,7 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
             {tool && <p className="lv-tip">Draw a box on the page for the {KIND_NAMES[tool.kind].toLowerCase()}, or click to place it at its usual size. Esc cancels.</p>}
             {one ? <ElementForm el={one} doc={doc} gisMaps={gisMaps} mapId={mapId} onChange={(p) => change(one.id, p)} onView={() => useView(one.id)} onNavigate={() => setActive(one.id)} />
               : sel.length > 1 ? <p className="ws-muted">Drag them together, or use the arrow keys (Shift for 5 mm). Arrange changes their order.</p>
-              : <PageForm doc={doc} onPage={setPage} onDpi={(dpi) => setDoc((d) => ({ ...d, dpi }))} />}
+              : <PageForm doc={doc} onPage={setPage} onChoose={choosePage} onDpi={(dpi) => setDoc((d) => ({ ...d, dpi }))} />}
           </div>
         </aside>
       </div>
@@ -695,6 +703,53 @@ function FillField({ label, value, onChange }: { label: string; value: string | 
   );
 }
 
+/** The map grid: which system, how far apart, and how it is drawn. Lines and coordinates are switched separately. */
+function GridForm({ grid, f, onChange }: { grid: GridSpec; f: number; onChange: (g: GridSpec) => void }) {
+  const g = gridSettings(grid);
+  const set = (p: Partial<GridSpec>) => onChange({ ...grid, ...p });
+  const edge = (k: "top" | "right" | "bottom" | "left") => set({ edges: { ...g.edges, [k]: !g.edges[k] } });
+  const unit = g.kind === "graticule" ? "°" : g.kind === "measured" || g.kind === "mgrs" ? "m" : "";
+  const formats = g.kind === "graticule" ? [["Degrees", GRID_FORMATS.graticule]] as const
+    : g.kind === "measured" ? [["Metres", GRID_FORMATS.measured]] as const
+    : g.kind === "auto" ? [["Degrees", GRID_FORMATS.graticule], ["Metres", GRID_FORMATS.measured]] as const : [];
+  return (
+    <>
+      <label className="lo-check"><input type="checkbox" checked={grid.on} onChange={(e) => set({ on: e.target.checked })} />Grid</label>
+      {grid.on && <div className="ws-form lo-indent">
+        <label className="ws-f">Type<select value={g.kind} onChange={(e) => set({ kind: e.target.value as GridKind, format: undefined, interval: null })}>
+          {GRID_KINDS.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</select></label>
+        <Num label="Interval" unit={unit} value={grid.interval ?? 0} min={0} step={g.kind === "graticule" ? 0.05 : 100}
+          onChange={(v) => set({ interval: v > 0 ? v : null })} />
+        <p className="ws-muted">{g.interval ? "" : "Automatic: about five lines across the map. "}Enter 0 for automatic.</p>
+        <div className="ws-row">
+          <label className="lo-check"><input type="checkbox" checked={g.lines} onChange={(e) => set({ lines: e.target.checked })} />Lines</label>
+          <label className="lo-check"><input type="checkbox" checked={g.labels} onChange={(e) => set({ labels: e.target.checked })} />Coordinates</label>
+        </div>
+        {g.lines && <>
+          <label className="ws-f">Line style<select value={g.style} onChange={(e) => set({ style: e.target.value as GridStyle })}>
+            {GRID_STYLES.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</select></label>
+          <div className="ws-row">
+            <label className="ws-f">Colour<input type="color" value={g.color} onChange={(e) => set({ color: e.target.value })} /></label>
+            <Num label="Width" value={Math.round((g.width ?? 0.18 * f) * 100) / 100} min={0.05} step={0.05} onChange={(width) => set({ width })} />
+          </div>
+        </>}
+        {g.labels && <>
+          {formats.length > 0 && <label className="ws-f">Coordinate format<select value={g.format ?? formats[0][1][0].id} onChange={(e) => set({ format: e.target.value as GridSpec["format"] })}>
+            {formats.map(([name, list]) => <optgroup key={name} label={name}>{list.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</optgroup>)}</select></label>}
+          <Num label="Text size" unit="pt" value={r1(g.fontSize ?? 6 * f)} min={3} step={0.5} onChange={(fontSize) => set({ fontSize })} />
+        </>}
+        {(g.labels || g.lines) && <fieldset className="lo-set"><legend>Edges</legend>
+          <div className="ws-row">
+            {(["top", "right", "bottom", "left"] as const).map((k) => (
+              <label key={k} className="lo-check"><input type="checkbox" checked={g.edges[k]} onChange={() => edge(k)} />{k[0].toUpperCase() + k.slice(1)}</label>))}
+          </div>
+          <p className="ws-muted">Where coordinates{g.style === "ticks" && g.lines ? " and ticks" : ""} are written round the map.</p>
+        </fieldset>}
+      </div>}
+    </>
+  );
+}
+
 function ElementForm({ el, doc, gisMaps, mapId, onChange, onView, onNavigate }: {
   el: El; doc: LayoutDoc; gisMaps: GisMap[]; mapId: string | null; onChange: (p: Partial<El>) => void; onView: () => void; onNavigate: () => void;
 }) {
@@ -731,12 +786,7 @@ function ElementForm({ el, doc, gisMaps, mapId, onChange, onView, onNavigate }: 
           <Button small variant="ghost" onClick={onNavigate}><Hand size={14} aria-hidden="true" />Navigate</Button>
         </div>
         <StrokeField label="Border" value={el.border} onChange={(border) => onChange({ border })} />
-        <label className="lo-check"><input type="checkbox" checked={el.grid.on} onChange={(e) => onChange({ grid: { ...el.grid, on: e.target.checked } })} />Grid</label>
-        {el.grid.on && <div className="ws-row lo-indent">
-          <label className="ws-f">Interval<input type="number" min={0} step="any" value={el.grid.interval ?? ""} placeholder="Automatic"
-            onChange={(e) => onChange({ grid: { ...el.grid, interval: e.target.value === "" ? null : Number(e.target.value) } })} /></label>
-          <label className="lo-check"><input type="checkbox" checked={el.grid.labels} onChange={(e) => onChange({ grid: { ...el.grid, labels: e.target.checked } })} />Coordinates</label>
-        </div>}
+        <GridForm grid={el.grid} f={growth(...docSize(doc))} onChange={(grid) => onChange({ grid })} />
         <p className="ws-muted">Layers print as they are shown in {el.mapId && el.mapId !== mapId ? "that map" : "the map"} now.</p>
       </fieldset>}
       {el.kind === "legend" && <fieldset className="lo-set"><legend>Legend</legend>
@@ -752,6 +802,13 @@ function ElementForm({ el, doc, gisMaps, mapId, onChange, onView, onNavigate }: 
       {el.kind === "scalebar" && <fieldset className="lo-set"><legend>Scale bar</legend>
         {mapPick(el.map, (map) => onChange({ map }))}
         <Num label="Text size" unit="pt" value={r1(el.size)} min={4} step={0.5} onChange={(size) => onChange({ size })} />
+        <div className="ws-row">
+          <label className="ws-f">Units<select value={el.unit ?? "auto"} onChange={(e) => onChange({ unit: e.target.value as ScaleUnit })}>
+            {SCALE_UNITS.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></label>
+          <label className="ws-f">Style<select value={el.style ?? "alternating"} onChange={(e) => onChange({ style: e.target.value as BarStyle })}>
+            {BAR_STYLES.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></label>
+        </div>
+        <Num label="Divisions" unit="" value={el.divisions ?? 4} min={1} step={1} onChange={(n) => onChange({ divisions: Math.min(10, Math.max(1, Math.round(n))) })} />
         <label className="lo-check"><input type="checkbox" checked={el.showScale} onChange={(e) => onChange({ showScale: e.target.checked })} />Show the scale (1:…)</label>
         <label className="ws-f">Colour<input type="color" value={el.color} onChange={(e) => onChange({ color: e.target.value })} /></label>
         <p className="ws-muted">The bar is a round length that fits its box: make the box wider for a longer bar.</p>
@@ -783,17 +840,36 @@ function ElementForm({ el, doc, gisMaps, mapId, onChange, onView, onNavigate }: 
   );
 }
 
-function PageForm({ doc, onPage, onDpi }: { doc: LayoutDoc; onPage: (p: Partial<Pick<LayoutDoc, "page" | "orientation">>, rescale: boolean) => void; onDpi: (d: number) => void }) {
+/** The paper sizes, grouped as QGIS and ArcGIS list them, then a custom size. */
+function PageOptions({ withSize = false }: { withSize?: boolean }) {
+  return <>
+    {PAGE_GROUPS.map((g) => <optgroup key={g.name} label={g.name}>{g.ids.map((id) => <option key={id} value={id}>{withSize ? pageLabel(id) : id}</option>)}</optgroup>)}
+    <option value="Custom">Custom size…</option>
+  </>;
+}
+
+function PageForm({ doc, onPage, onChoose, onDpi }: { doc: LayoutDoc; onPage: (p: Partial<Pick<LayoutDoc, "page" | "orientation" | "custom">>, rescale: boolean) => void; onChoose: (id: string, rescale: boolean) => void; onDpi: (d: number) => void }) {
   const [rescale, setRescale] = useState(true);
   const px = mapsOf(doc)[0] ? mapPixels(mapsOf(doc)[0], doc.dpi) : null;
   return (
     <div className="ws-form">
       <fieldset className="lo-set"><legend>Page</legend>
         <div className="ws-row">
-          <label className="ws-f">Size<select value={doc.page} onChange={(e) => onPage({ page: e.target.value as PageId }, rescale)}>{Object.keys(PAGES).map((p) => <option key={p}>{p}</option>)}</select></label>
+          <label className="ws-f">Size<select value={doc.page} onChange={(e) => onChoose(e.target.value, rescale)}><PageOptions withSize /></select></label>
           <label className="ws-f">Orientation<select value={doc.orientation} onChange={(e) => onPage({ orientation: e.target.value as LayoutDoc["orientation"] }, rescale)}>
             <option value="landscape">Landscape</option><option value="portrait">Portrait</option></select></label>
         </div>
+        {doc.page === "Custom" && (() => {
+          const [w, h] = docSize(doc);
+          const set = (nw: number, nh: number) => onPage({ page: "Custom", custom: customOf(nw, nh), orientation: nw >= nh ? "landscape" : "portrait" }, rescale);
+          return <>
+            <div className="lv-grid4">
+              <Num label="Width" value={r1(w)} min={CUSTOM_MIN} step={1} onChange={(nw) => set(nw, h)} />
+              <Num label="Height" value={r1(h)} min={CUSTOM_MIN} step={1} onChange={(nh) => set(w, nh)} />
+            </div>
+            <p className="ws-muted">From {CUSTOM_MIN} mm to {CUSTOM_MAX} mm on a side.</p>
+          </>;
+        })()}
         <label className="lo-check"><input type="checkbox" checked={rescale} onChange={(e) => setRescale(e.target.checked)} />Move and resize the elements with the page</label>
         <label className="ws-f">Resolution for export<select value={doc.dpi} onChange={(e) => onDpi(Number(e.target.value))}>
           <option value={150}>150 dpi (draft)</option><option value={200}>200 dpi</option><option value={300}>300 dpi (print)</option></select>

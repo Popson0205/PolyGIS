@@ -3,22 +3,25 @@
  *  Every element turns into the same simple drawing operations as before (layout.ts), so the preview, the PNG and
  *  the PDF still draw them the same way. Pure: no DOM. */
 import {
-  DEFAULTS, PAGES, fitText, gridOps, growth, legendOps, northOps, pageSize, roughMeasure, sheetFrames, wrap,
+  DEFAULTS, fitText, gridOps, growth, legendOps, northOps, pageSize, roughMeasure, sheetFrames, wrap,
   type LayoutContext, type LayoutSettings, type Op, type PageId, type Rect, type XY,
 } from "./layout";
+import type { GridSpec } from "./gridSpec";
+import { customOf, isPageId, type Custom } from "./paper";
+import { barLength, fmt, type BarStyle, type ScaleUnit } from "./scaleUnits";
 
 export type ElKind = "map" | "legend" | "north" | "scalebar" | "text" | "rect";
 export interface Stroke { color: string; width: number }
 interface Base { id: string; kind: ElKind; name: string; x: number; y: number; w: number; h: number; visible: boolean; locked: boolean }
-export interface MapEl extends Base { kind: "map"; mapId?: string | null; center: XY; scale: number; border: Stroke | null; grid: { on: boolean; interval: number | null; labels: boolean } }
+export interface MapEl extends Base { kind: "map"; mapId?: string | null; center: XY; scale: number; border: Stroke | null; grid: GridSpec }
 export interface LegendEl extends Base { kind: "legend"; map: string | null; title: string; size: number; fill: string | null; border: Stroke | null }
 export interface NorthEl extends Base { kind: "north"; color: string }
-export interface ScaleBarEl extends Base { kind: "scalebar"; map: string | null; size: number; showScale: boolean; color: string }
+export interface ScaleBarEl extends Base { kind: "scalebar"; map: string | null; size: number; showScale: boolean; color: string; unit?: ScaleUnit; divisions?: number; style?: BarStyle }
 export interface TextEl extends Base { kind: "text"; text: string; size: number; bold: boolean; color: string; align: "left" | "center" | "right"; fill: string | null; border: Stroke | null }
 export interface RectEl extends Base { kind: "rect"; fill: string | null; border: Stroke | null }
 export type El = MapEl | LegendEl | NorthEl | ScaleBarEl | TextEl | RectEl;
 
-export interface LayoutDoc { v: 2; page: PageId; orientation: "portrait" | "landscape"; dpi: number; elements: El[] }
+export interface LayoutDoc { v: 2; page: PageId; orientation: "portrait" | "landscape"; dpi: number; custom?: Custom; elements: El[] }
 
 export const KIND_NAMES: Record<ElKind, string> = { map: "Map frame", legend: "Legend", north: "North arrow", scalebar: "Scale bar", text: "Text", rect: "Rectangle" };
 /** Words dynamic text can carry, replaced when the page is drawn. */
@@ -30,7 +33,7 @@ export const TOKENS: [string, string][] = [
 let seq = 0;
 export const newId = () => `e${Date.now().toString(36)}${(seq++).toString(36)}`;
 
-export const docSize = (d: Pick<LayoutDoc, "page" | "orientation">) => pageSize(d);
+export const docSize = (d: Pick<LayoutDoc, "page" | "orientation" | "custom">) => pageSize(d);
 export const mapsOf = (d: LayoutDoc) => d.elements.filter((e): e is MapEl => e.kind === "map");
 /** The map frame an element follows: the one it names, or else the first. */
 export const mapFor = (d: LayoutDoc, id: string | null | undefined) => mapsOf(d).find((m) => m.id === id) ?? mapsOf(d)[0] ?? null;
@@ -87,23 +90,26 @@ const dynamic = (s: string, d: LayoutDoc, ctx: LayoutContext) => {
     .replace(/(\s*·\s*)+$/g, "").replace(/^(\s*·\s*)+/g, "").replace(/(·\s*){2,}/g, "· ");      // separators left by empty words
 };
 
-/** A scale bar filling its box: a round ground length in four parts, the scale above if wanted. */
+/** A scale bar filling its box: a round ground length in the chosen unit, in equal parts, the scale above if wanted. */
 function scaleBarIn(e: ScaleBarEl, scale: number): Op[] {
   const f = e.size / 6.5;
   const top = e.showScale ? 3.4 * f : 0;
   const bh = Math.max(0.8, Math.min(1.8 * f, e.h - top - 3.4 * f));
-  const ground = (e.w * 0.92 * scale) / 1000;
-  const p = 10 ** Math.floor(Math.log10(Math.max(ground, 1e-9)));
-  const len = [1, 2, 2.5, 5, 10].map((n) => n * p).filter((v) => v <= ground).pop() ?? p;
-  const mm = (len * 1000) / scale, seg = mm / 4;
-  const unit = len >= 1000 ? "km" : "m";
-  const show = (v: number) => Number((unit === "km" ? v / 1000 : v).toPrecision(4)).toString();
+  const n = Math.min(10, Math.max(1, Math.round(e.divisions ?? 4)));
+  const { unit, value, metres } = barLength(e.unit ?? "auto", (e.w * 0.92 * scale) / 1000);
+  const mm = (metres * 1000) / scale, seg = mm / n;
   const y = e.y + top, x = e.x, c = e.color;
+  const every = n >= 4 && n % 2 === 0 ? 2 : 1;               // label every second division on a long bar
   const ops: Op[] = [];
   if (e.showScale) ops.push({ k: "text", x, y: y - 1 * f, s: `Scale 1:${Math.round(scale).toLocaleString("en-GB")}`, pt: 7.5 * f, color: c, base: "bottom" });
-  for (let i = 0; i < 4; i++) ops.push({ k: "rect", x: x + i * seg, y, w: seg, h: bh, fill: i % 2 ? "#ffffff" : c, stroke: c, lw: 0.2 * f });
-  [0, 2, 4].forEach((i, n) => ops.push({ k: "text", x: x + i * seg, y: y + bh + 0.8 * f, s: show([0, len / 2, len][n]) + (n === 2 ? ` ${unit}` : ""), pt: e.size, color: c,
-    align: n === 0 ? "left" : n === 2 ? "left" : "center", base: "top" }));
+  if (e.style === "line") {
+    ops.push({ k: "line", pts: [[x, y + bh], [x + mm, y + bh]], stroke: c, lw: 0.3 * f });
+    for (let i = 0; i <= n; i++) ops.push({ k: "line", pts: [[x + i * seg, y + bh], [x + i * seg, y + bh - bh * (i === 0 || i === n ? 1 : 0.6)]], stroke: c, lw: 0.3 * f });
+  } else {
+    for (let i = 0; i < n; i++) ops.push({ k: "rect", x: x + i * seg, y, w: seg, h: bh, fill: e.style === "hollow" || i % 2 ? "#ffffff" : c, stroke: c, lw: 0.2 * f });
+  }
+  for (let i = 0; i <= n; i += every) ops.push({ k: "text", x: x + i * seg, y: y + bh + 0.8 * f, s: fmt((value * i) / n) + (i === n ? ` ${unit}` : ""), pt: e.size, color: c,
+    align: i === 0 || i === n ? "left" : "center", base: "top" });
   return ops;
 }
 
@@ -162,7 +168,7 @@ export function composeDoc(d: LayoutDoc, ctx: LayoutContext): { w: number; h: nu
 
 /** The classic sheet (title, map, legend column, scale bar, north arrow, notes, footer) as elements to rearrange. */
 export function templateDoc(s: LayoutSettings): LayoutDoc {
-  const d: LayoutDoc = { v: 2, page: s.page, orientation: s.orientation, dpi: s.dpi, elements: [] };
+  const d: LayoutDoc = { v: 2, page: s.page, orientation: s.orientation, dpi: s.dpi, ...(s.page === "Custom" && s.custom ? { custom: s.custom } : {}), elements: [] };
   const { w, h, f, frame, panel, header, footer } = sheetFrames(s);
   const add = (kind: ElKind, box: Rect, p: Record<string, unknown> = {}) => { const e = { ...makeElement(d, kind, box, { center: s.center, scale: s.scale }), ...p } as El; d.elements.push(e); return e; };
   const m = 10 * f;
@@ -210,7 +216,9 @@ export function templateDoc(s: LayoutSettings): LayoutDoc {
 export function docFrom(saved: unknown, fallback: { center: XY; scale: number; title: string }): LayoutDoc {
   const s = (saved ?? {}) as Partial<LayoutDoc> & Partial<LayoutSettings>;
   if (s.v === 2 && Array.isArray(s.elements)) {
-    return { v: 2, page: s.page && PAGES[s.page] ? s.page : "A4", orientation: s.orientation === "portrait" ? "portrait" : "landscape", dpi: s.dpi ?? 300,
+    const page: PageId = isPageId(s.page) ? s.page : "A4";
+    const custom = page === "Custom" && Array.isArray(s.custom) ? customOf(Number(s.custom[0]), Number(s.custom[1])) : undefined;
+    return { v: 2, page, orientation: s.orientation === "portrait" ? "portrait" : "landscape", dpi: s.dpi ?? 300, ...(custom ? { custom } : {}),
       elements: s.elements.filter((e) => e && typeof e === "object" && e.kind in KIND_NAMES) };
   }
   return templateDoc({ ...DEFAULTS, ...fallback, ...s, grid: { ...DEFAULTS.grid, ...(s.grid ?? {}) } } as LayoutSettings);

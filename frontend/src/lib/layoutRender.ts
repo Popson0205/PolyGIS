@@ -38,7 +38,8 @@ export function drawCanvas(ctx: CanvasRenderingContext2D, ops: Op[], pxPerMm: nu
       }
       case "line":
         if (o.clip) clip(o.clip);
-        ctx.strokeStyle = o.stroke; ctx.lineWidth = o.lw * k; ctx.lineCap = "round"; ctx.lineJoin = "round";
+        ctx.strokeStyle = o.stroke; ctx.lineWidth = o.lw * k; ctx.lineCap = o.dash ? "butt" : "round"; ctx.lineJoin = "round";
+        if (o.dash) ctx.setLineDash([o.dash[0] * k, o.dash[1] * k]);
         ctx.beginPath(); o.pts.forEach(([x, y], i) => (i ? ctx.lineTo(x * k, y * k) : ctx.moveTo(x * k, y * k))); ctx.stroke();
         break;
       case "poly":
@@ -97,7 +98,8 @@ export function drawPdf(doc: JsPDF, ops: Op[], jpegs: Record<string, string | nu
         if (o.pts.length < 2) break;
         doc.saveGraphicsState();
         if (o.clip) { doc.rect(o.clip.x, o.clip.y, o.clip.w, o.clip.h, null); doc.clip(); doc.discardPath(); }
-        doc.setDrawColor(...rgb(o.stroke)); doc.setLineWidth(o.lw); doc.setLineCap("round"); doc.setLineJoin("round");
+        doc.setDrawColor(...rgb(o.stroke)); doc.setLineWidth(o.lw); doc.setLineCap(o.dash ? "butt" : "round"); doc.setLineJoin("round");
+        if (o.dash) doc.setLineDashPattern([o.dash[0], o.dash[1]], 0);
         const d = o.pts.slice(1).map(([x, y], i) => [x - o.pts[i][0], y - o.pts[i][1]]);
         doc.lines(d, o.pts[0][0], o.pts[0][1], [1, 1], "S", false);
         doc.restoreGraphicsState();

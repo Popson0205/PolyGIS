@@ -4,18 +4,18 @@
 import { RASTER_RAMPS } from "../components/RasterPanel";
 import type { CrsDef, Layer, RasterStyle } from "./types";
 
-export type PageId = "A4" | "A3" | "A2" | "A1" | "A0" | "Letter" | "Legal" | "Tabloid";
-export const PAGES: Record<PageId, [number, number]> = {
-  A4: [210, 297], A3: [297, 420], A2: [420, 594], A1: [594, 841], A0: [841, 1189], Letter: [215.9, 279.4], Legal: [215.9, 355.6], Tabloid: [279.4, 431.8],
-};
+import { PAGES, pageDims, type Custom, type PageId } from "./paper";
+import { dmsLabel, ddLabel, gridSettings, gridSystem, kmLabel, metresLabel, mgrsInterval, mgrsLabel, mgrsZone, niceDegrees, type GridSpec } from "./gridSpec";
+export { PAGES, type PageId };
+export type { GridSpec };
 export const SCALES = [500, 1000, 1250, 2000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000, 1000000, 2000000, 5000000];
 
 export interface LayoutSettings {
-  page: PageId; orientation: "portrait" | "landscape"; dpi: number;
+  page: PageId; orientation: "portrait" | "landscape"; dpi: number; custom?: Custom;
   center: [number, number]; scale: number;
   title: string; subtitle: string; notes: string;
   legend: "side" | "inside" | "none"; scalebar: boolean; north: boolean;
-  grid: { on: boolean; interval: number | null; labels: boolean };
+  grid: GridSpec;
   footer: boolean;
 }
 export const DEFAULTS: Omit<LayoutSettings, "center" | "scale" | "title"> = {
@@ -27,7 +27,7 @@ export type XY = [number, number];
 export interface Rect { x: number; y: number; w: number; h: number }
 export type Op =
   | ({ k: "rect"; fill?: string; stroke?: string; lw?: number } & Rect)
-  | { k: "line"; pts: XY[]; stroke: string; lw: number; clip?: Rect }
+  | { k: "line"; pts: XY[]; stroke: string; lw: number; clip?: Rect; dash?: [number, number] }
   | { k: "poly"; pts: XY[]; fill: string; stroke?: string; lw?: number }
   | { k: "circle"; x: number; y: number; r: number; fill?: string; stroke?: string; lw?: number }
   | { k: "text"; x: number; y: number; s: string; pt: number; color: string; bold?: boolean; align?: "left" | "center" | "right"; angle?: number; base?: "top" | "middle" | "bottom" }
@@ -97,8 +97,8 @@ export function mapPixels(frame: Rect, dpi: number) {
 }
 
 // ---------- the sheet ----------
-export function pageSize(s: Pick<LayoutSettings, "page" | "orientation">): [number, number] {
-  const [a, b] = PAGES[s.page] ?? PAGES.A4;
+export function pageSize(s: Pick<LayoutSettings, "page" | "orientation"> & { custom?: Custom }): [number, number] {
+  const [a, b] = pageDims(s.page, s.custom);
   return s.orientation === "landscape" ? [b, a] : [a, b];
 }
 /** Text and elements grow with the sheet, a little less than the sheet does. */
@@ -176,18 +176,15 @@ export function niceInterval(span: number) {
   const p = 10 ** Math.floor(Math.log10(raw));
   return [1, 2, 2.5, 5, 10].map((n) => n * p).reduce((a, b) => (Math.abs(b - raw) < Math.abs(a - raw) ? b : a));
 }
-const dms = (v: number, pos: string, neg: string) => {
-  const a = Math.abs(v), d = Math.floor(a + 1e-9), mFloat = (a - d) * 60, m = Math.floor(mFloat + 1e-9), sec = Math.round((mFloat - m) * 60);
-  return `${d}°${String(m).padStart(2, "0")}'${sec ? `${String(sec).padStart(2, "0")}"` : ""}${v >= 0 ? pos : neg}`;
-};
-const metresLabel = (v: number) => Math.round(v).toLocaleString("en-GB").replace(/,/g, " ");
-
-/** Grid lines of the project's system across the map frame, with their coordinates where they leave the frame. */
-export function gridOps(frame: Rect, center: XY, scale: number, grid: Pick<LayoutSettings["grid"], "interval" | "labels">, ctx: LayoutContext, f: number): Op[] {
-  const geographic = !ctx.crs || ctx.crs.geographic;
-  const to = ctx.toCrs ?? ((lng: number, lat: number): XY => [lng, lat]);
+/** Grid lines across the map frame, with their coordinates where they leave the frame. The lines follow the project's system, a
+ *  graticule, a measured (UTM or project metres) grid or a military grid; lines and labels are drawn independently, so a map can
+ *  show the coordinates at its edges with no lines across it. */
+export function gridOps(frame: Rect, center: XY, scale: number, grid: Partial<GridSpec> & Pick<GridSpec, "interval" | "labels">, ctx: LayoutContext, f: number): Op[] {
+  const g = gridSettings(grid);
   const proj = frameProjection(frame, center, scale);
-  // the frame's extent in the project's system, from points round its edge
+  const sys = gridSystem(g.kind, ctx, proj.toLngLat(frame.x + frame.w / 2, frame.y + frame.h / 2));
+  const { to, geographic } = sys;
+  // the frame's extent in the grid's system, from points round its edge
   const edge: XY[] = [];
   for (let i = 0; i <= 20; i++) {
     const t = i / 20;
@@ -196,10 +193,13 @@ export function gridOps(frame: Rect, center: XY, scale: number, grid: Pick<Layou
   const xy = edge.map(([x, y]) => to(...proj.toLngLat(x, y)));
   const [x0, x1] = [Math.min(...xy.map((p) => p[0])), Math.max(...xy.map((p) => p[0]))];
   const [y0, y1] = [Math.min(...xy.map((p) => p[1])), Math.max(...xy.map((p) => p[1]))];
-  const step = grid.interval && grid.interval > 0 ? grid.interval : niceInterval(Math.max(x1 - x0, y1 - y0));
+  const span = Math.max(x1 - x0, y1 - y0);
+  const how = g.kind === "mgrs" ? "mgrs" : geographic ? (g.format === "dd" ? "dd" : "dms") : g.format === "km" ? "km" : "m";
+  // decimal degrees get decimal-friendly steps (0.5, 0.25); degrees-minutes-seconds get whole seconds, minutes or degrees
+  const step = g.interval ?? (g.kind === "mgrs" ? mgrsInterval(span) : how === "dms" ? niceDegrees(span) : niceInterval(span));
   if (!isFinite(step) || step <= 0 || (x1 - x0) / step > 60 || (y1 - y0) / step > 60) return [];
   const back = (X: number, Y: number): XY => {
-    // from the project's system back to the page: invert numerically with the frame's own mapping (Newton steps)
+    // from the grid's system back to the page: invert numerically with the frame's own mapping (Newton steps)
     let [px, py] = [frame.x + frame.w / 2, frame.y + frame.h / 2];
     for (let i = 0; i < 12; i++) {
       const [a, b] = to(...proj.toLngLat(px, py));
@@ -214,9 +214,16 @@ export function gridOps(frame: Rect, center: XY, scale: number, grid: Pick<Layou
   };
   const ops: Op[] = [];
   const measure = ctx.measure ?? roughMeasure;
-  // rotated labels read upwards on both sides, on the alphabetic baseline, so a PDF and a canvas put them in the same place
-  const lw = 0.18 * f, color = "#4b5563", pt = 6 * f;
-  const lab = (v: number, axis: "x" | "y") => (geographic ? (axis === "x" ? dms(v, "E", "W") : dms(v, "N", "S")) : metresLabel(v));
+  const color = g.color, lw = g.width ?? 0.18 * f, pt = g.fontSize ?? 6 * f;
+  const tick = 2.2 * f, arm = 1.6 * f;
+  const solid = g.lines && (g.style === "lines" || g.style === "dashed");
+  const dash: [number, number] | undefined = g.style === "dashed" ? [2.2 * f, 1.4 * f] : undefined;
+  const mark = g.lines && g.style === "ticks";
+  const lab = (v: number, axis: "x" | "y") =>
+    how === "mgrs" ? mgrsLabel(v, step)
+    : how === "dd" ? ddLabel(v, step, axis === "x" ? "E" : "N", axis === "x" ? "W" : "S")
+    : how === "dms" ? dmsLabel(v, axis === "x" ? "E" : "N", axis === "x" ? "W" : "S")
+    : how === "km" ? kmLabel(v, step) : metresLabel(v);
   const crossings = (pts: XY[], test: (p: XY) => number) => {
     const out: XY[] = [];
     for (let i = 1; i < pts.length; i++) {
@@ -225,21 +232,61 @@ export function gridOps(frame: Rect, center: XY, scale: number, grid: Pick<Layou
     }
     return out;
   };
+  const values = (lo: number, hi: number) => {
+    const out: number[] = [];
+    for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi + 1e-9 && out.length < 200; k++) out.push(k * step);
+    return out;
+  };
+  const xs = values(x0, x1), ys = values(y0, y1);
   const N = 24;
-  for (let X = Math.ceil(x0 / step) * step; X <= x1; X += step) {
-    const pts = Array.from({ length: N + 1 }, (_, i) => back(X, y0 + ((y1 - y0) * i) / N));
-    ops.push({ k: "line", pts, stroke: color, lw, clip: frame });
-    if (grid.labels) {
-      for (const [cx] of crossings(pts, (p) => p[1] - frame.y)) if (cx > frame.x + 2 && cx < frame.x + frame.w - 2) ops.push({ k: "text", x: cx, y: frame.y - 1 * f, s: lab(X, "x"), pt, color, align: "center", base: "bottom" });
-      for (const [cx] of crossings(pts, (p) => p[1] - (frame.y + frame.h))) if (cx > frame.x + 2 && cx < frame.x + frame.w - 2) ops.push({ k: "text", x: cx, y: frame.y + frame.h + 1 * f, s: lab(X, "x"), pt, color, align: "center", base: "top" });
+  // lines run a little past the frame on both ends, so that where they cross its edge is never a coin toss of rounding
+  const padX = (x1 - x0) * 0.03, padY = (y1 - y0) * 0.03;
+  const [xa, xb, ya, yb] = [x0 - padX, x1 + padX, y0 - padY, y1 + padY];
+  const inX = (x: number) => x > frame.x && x < frame.x + frame.w, inY = (y: number) => y > frame.y && y < frame.y + frame.h;
+  const line = (pts: XY[], clip?: Rect): Op => ({ k: "line", pts, stroke: color, lw, ...(clip ? { clip } : {}), ...(dash ? { dash } : {}) });
+  for (const X of xs) {
+    const pts = Array.from({ length: N + 1 }, (_, i) => back(X, ya + ((yb - ya) * i) / N));
+    if (solid) ops.push(line(pts, frame));
+    const t = lab(X, "x");
+    if (g.edges.top) for (const [cx] of crossings(pts, (p) => p[1] - frame.y).filter(([x]) => inX(x))) {
+      if (mark) ops.push(line([[cx, frame.y], [cx, frame.y + tick]]));
+      if (g.labels && cx > frame.x + 2 && cx < frame.x + frame.w - 2) ops.push({ k: "text", x: cx, y: frame.y - 1 * f, s: t, pt, color, align: "center", base: "bottom" });
+    }
+    if (g.edges.bottom) for (const [cx] of crossings(pts, (p) => p[1] - (frame.y + frame.h)).filter(([x]) => inX(x))) {
+      if (mark) ops.push(line([[cx, frame.y + frame.h], [cx, frame.y + frame.h - tick]]));
+      if (g.labels && cx > frame.x + 2 && cx < frame.x + frame.w - 2) ops.push({ k: "text", x: cx, y: frame.y + frame.h + 1 * f, s: t, pt, color, align: "center", base: "top" });
     }
   }
-  for (let Y = Math.ceil(y0 / step) * step; Y <= y1; Y += step) {
-    const pts = Array.from({ length: N + 1 }, (_, i) => back(x0 + ((x1 - x0) * i) / N, Y));
-    ops.push({ k: "line", pts, stroke: color, lw, clip: frame });
-    if (grid.labels) {
-      for (const [, cy] of crossings(pts, (p) => p[0] - frame.x)) if (cy > frame.y + 2 && cy < frame.y + frame.h - 2) { const t = lab(Y, "y"); ops.push({ k: "text", x: frame.x - 1.4 * f, y: cy + measure(t, pt) / 2, s: t, pt, color, angle: 90 }); }
-      for (const [, cy] of crossings(pts, (p) => p[0] - (frame.x + frame.w))) if (cy > frame.y + 2 && cy < frame.y + frame.h - 2) { const t = lab(Y, "y"); ops.push({ k: "text", x: frame.x + frame.w + 1.4 * f + pt * PT * 0.72, y: cy + measure(t, pt) / 2, s: t, pt, color, angle: 90 }); }
+  for (const Y of ys) {
+    const pts = Array.from({ length: N + 1 }, (_, i) => back(xa + ((xb - xa) * i) / N, Y));
+    if (solid) ops.push(line(pts, frame));
+    const t = lab(Y, "y");
+    // rotated labels read upwards on both sides, on the alphabetic baseline, so a PDF and a canvas put them in the same place
+    if (g.edges.left) for (const [, cy] of crossings(pts, (p) => p[0] - frame.x).filter(([, y]) => inY(y))) {
+      if (mark) ops.push(line([[frame.x, cy], [frame.x + tick, cy]]));
+      if (g.labels && cy > frame.y + 2 && cy < frame.y + frame.h - 2) ops.push({ k: "text", x: frame.x - 1.4 * f, y: cy + measure(t, pt) / 2, s: t, pt, color, angle: 90 });
+    }
+    if (g.edges.right) for (const [, cy] of crossings(pts, (p) => p[0] - (frame.x + frame.w)).filter(([, y]) => inY(y))) {
+      if (mark) ops.push(line([[frame.x + frame.w, cy], [frame.x + frame.w - tick, cy]]));
+      if (g.labels && cy > frame.y + 2 && cy < frame.y + frame.h - 2) ops.push({ k: "text", x: frame.x + frame.w + 1.4 * f + pt * PT * 0.72, y: cy + measure(t, pt) / 2, s: t, pt, color, angle: 90 });
+    }
+  }
+  if (g.lines && g.style === "crosses") {
+    for (const X of xs) for (const Y of ys) {
+      const [px, py] = back(X, Y);
+      if (inX(px) && inY(py)) ops.push(line([[px - arm, py], [px + arm, py]], frame), line([[px, py - arm], [px, py + arm]], frame));
+    }
+  }
+  // which system the numbers are in, printed once inside the frame's lower left corner
+  if (g.labels && (g.kind === "mgrs" || (g.kind === "measured" && sys.utm))) {
+    const [lng, lat] = proj.toLngLat(frame.x + frame.w / 2, frame.y + frame.h / 2);
+    const size = step >= 1000 ? `${Number((step / 1000).toPrecision(4))} km` : `${step} m`;
+    const z = g.kind === "mgrs" ? mgrsZone(lng, lat) : null;
+    const cap = g.kind === "mgrs" ? (z ? `MGRS ${z} · ${size} grid` : "") : `UTM zone ${sys.utm!.zone}${sys.utm!.south ? "S" : "N"} · WGS 84`;
+    if (cap) {
+      const cpt = pt * 0.9, cw = measure(cap, cpt) + 2 * f, ch = cpt * PT + 1.4 * f;
+      ops.push({ k: "rect", x: frame.x, y: frame.y + frame.h - ch, w: cw, h: ch, fill: "#ffffff" },
+        { k: "text", x: frame.x + 1 * f, y: frame.y + frame.h - 0.7 * f, s: cap, pt: cpt, color, base: "bottom" });
     }
   }
   return ops;
