@@ -25,7 +25,7 @@ interface Picture { canvas: HTMLCanvasElement; key: string; center: XY; scale: n
 type Drag =
   | { kind: "move"; ids: string[]; start: XY; boxes: Record<string, Rect>; before: LayoutDoc; moved: boolean }
   | { kind: "resize"; id: string; handle: Handle; start: XY; box: Rect; before: LayoutDoc }
-  | { kind: "draw"; tool: ElKind; start: XY; now: XY; text?: string }
+  | { kind: "draw"; tool: ElKind; start: XY; now: XY; text?: string; mapId?: string }
   | { kind: "pan"; id: string; start: XY; d: XY };
 const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 function KindIcon({ kind }: { kind: ElKind }) {
@@ -48,6 +48,15 @@ export function scaleToFit(map: MapLibre, frameW: number) {
   const b = map.getBounds();
   const lat = map.getCenter().lat;
   const groundW = ((b.getEast() - b.getWest()) * Math.PI / 180) * 6378137 * Math.cos((lat * Math.PI) / 180);
+  const exact = (groundW / frameW) * 1000;
+  return SCALES.find((x) => x >= exact * 0.98) ?? roundScale(exact);
+}
+/** The scale that fits another map's own saved view into a frame `frameW` mm wide (the open map's size stands in for the screen). */
+function scaleToFitView(map: MapLibre, frameW: number, view: { center?: [number, number]; zoom?: number }) {
+  if (view.zoom == null) return scaleToFit(map, frameW);
+  const b = map.getBounds();
+  const lat = view.center?.[1] ?? map.getCenter().lat;
+  const groundW = ((b.getEast() - b.getWest()) * Math.PI / 180) * 6378137 * Math.cos((lat * Math.PI) / 180) * 2 ** (map.getZoom() - view.zoom);
   const exact = (groundW / frameW) * 1000;
   return SCALES.find((x) => x >= exact * 0.98) ?? roundScale(exact);
 }
@@ -78,7 +87,9 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
   const toast = useToast();
   // a new layout's frames show the map that is open now, and keep showing it when another map is opened
   const bind = (d: LayoutDoc): LayoutDoc => (mapId ? { ...d, elements: d.elements.map((e) => (e.kind === "map" && !e.mapId ? { ...e, mapId } : e)) } : d);
-  const [doc, setDocState] = useState<LayoutDoc>(() => bind(firstLayout(map, project.name)));
+  // with several maps, which one a frame shows is the person's choice: a new sheet starts without a map frame
+  const bare = (d: LayoutDoc): LayoutDoc => (gisMaps.length > 1 ? { ...d, elements: d.elements.filter((e) => e.kind !== "map") } : d);
+  const [doc, setDocState] = useState<LayoutDoc>(() => bare(bind(firstLayout(map, project.name))));
   const undo = useRef<LayoutDoc[]>([]);
   const redo = useRef<LayoutDoc[]>([]);
   const [, bump] = useState(0);
@@ -86,7 +97,7 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
   const [saved, setSaved] = useState<SavedLayout[]>([]);
   const [current, setCurrent] = useState<SavedLayout | null>(null);
   const [sel, setSel] = useState<string[]>([]);
-  const [tool, setTool] = useState<{ kind: ElKind; text?: string } | null>(null);
+  const [tool, setTool] = useState<{ kind: ElKind; text?: string; mapId?: string } | null>(null);
   const [active, setActive] = useState<string | null>(null);           // the map frame being navigated
   const [drag, setDrag] = useState<Drag | null>(null);
   const [guides, setGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
@@ -235,7 +246,7 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
     if (e.button !== 0) return;
     const p = at(e);
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    if (tool) { setDrag({ kind: "draw", tool: tool.kind, start: p, now: p, text: tool.text }); return; }
+    if (tool) { setDrag({ kind: "draw", tool: tool.kind, start: p, now: p, text: tool.text, mapId: tool.mapId }); return; }
     const h = hit(p);
     if (active) {
       if (h?.id === active) { setDrag({ kind: "pan", id: active, start: p, d: [0, 0] }); return; }
@@ -289,7 +300,13 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
       if (r.w * k < 8 || r.h * k < 8) { const [w, h] = defaultSize(doc, drag.tool); r = { x: a[0] - w / 2, y: a[1] - h / 2, w, h }; }       // a click: the usual size
       r = { x: r1(Math.max(0, Math.min(pw - r.w, r.x))), y: r1(Math.max(0, Math.min(ph - r.h, r.y))), w: r1(Math.min(r.w, pw)), h: r1(Math.min(r.h, ph)) };
       const c = map.getCenter();
-      const el = makeElement(doc, drag.tool, r, drag.tool === "map" ? { center: [c.lng, c.lat], scale: scaleToFit(map, r.w), ...(mapId ? { mapId } : {}) } : undefined, drag.text);
+      const chosen = drag.mapId ? gisMaps.find((g) => g.id === drag.mapId) : undefined;
+      const other = chosen && chosen.id !== mapId ? chosen : undefined;             // a map that is not the open one: its own saved view
+      const ctr: XY = other?.view.center ?? [c.lng, c.lat];
+      const el = makeElement(doc, drag.tool, r, drag.tool === "map"
+        ? { center: ctr, scale: other ? scaleToFitView(map, r.w, other.view) : scaleToFit(map, r.w), mapId: drag.mapId ?? mapId }
+        : undefined, drag.text);
+      if (el.kind === "map" && chosen) el.name = `${chosen.name} map`;
       setDoc((d) => ({ ...d, elements: [...d.elements, el] }));
       setSel([el.id]); setTool(null);
     } else if (drag.kind === "pan") {
@@ -372,6 +389,7 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
     const d = templateDoc({ ...DEFAULTS, page: doc.page, orientation: doc.orientation, dpi: doc.dpi, custom: doc.custom, title: project.name, center: m?.center ?? [map.getCenter().lng, map.getCenter().lat],
       scale: m?.scale ?? 10000, ...t });
     const keep = m?.mapId ?? mapId;
+    if (gisMaps.length > 1) { setDoc(bare(d)); setSel([]); setActive(null); return; }
     setDoc(keep ? { ...d, elements: d.elements.map((e) => (e.kind === "map" ? { ...e, mapId: keep } : e)) } : d); setSel([]); setActive(null);
   };
   const useView = (id: string) => { const m = byId(id) as MapEl | null; if (!m) return; const c = map.getCenter(); change(id, { center: [c.lng, c.lat], scale: scaleToFit(map, m.w) }); };
@@ -480,7 +498,7 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
     const l = saved.find((x) => x.id === lid) ?? null;
     const c = map.getCenter();
     setCurrent(l);
-    setDocState(l ? docFrom(l.settings, { center: [c.lng, c.lat], scale: 10000, title: project.name }) : bind(firstLayout(map, project.name)));
+    setDocState(l ? docFrom(l.settings, { center: [c.lng, c.lat], scale: 10000, title: project.name }) : bare(bind(firstLayout(map, project.name))));
     undo.current = []; redo.current = []; setSel([]); setActive(null); setDirty(false); setPics({});
   };
   const close = () => { if (dirty && canSave && !window.confirm("Close the print sheet without saving it?")) return; onClose(); };
@@ -490,7 +508,7 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
   const drawBox = drag?.kind === "draw" ? { x: Math.min(drag.start[0], drag.now[0]), y: Math.min(drag.start[1], drag.now[1]), w: Math.abs(drag.now[0] - drag.start[0]), h: Math.abs(drag.now[1] - drag.start[1]) } : null;
   const shownMap = (active ? byId(active) : one?.kind === "map" ? one : one && "map" in one ? mapFor(doc, (one as { map: string | null }).map) : firstMap) as MapEl | null;
   const pct = Math.round((k / PX_PER_MM_100) * 100);
-  const insert = (kind: ElKind, text?: string) => { setActive(null); setTool(tool?.kind === kind && tool.text === text ? null : { kind, text }); };
+  const insert = (kind: ElKind, text?: string, mapPick?: string) => { setActive(null); setTool(tool?.kind === kind && tool.text === text && tool.mapId === mapPick ? null : { kind, text, mapId: mapPick }); };
 
   return (
     <div className={`lo lv${embedded ? " is-embedded" : ""}${hidden ? " is-hidden" : ""}`} {...(embedded ? { role: "region" } : { role: "dialog", "aria-modal": true })} aria-label="Print studio">
@@ -516,7 +534,12 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
 
       <RibbonBody label="Print studio tools" className="lv-ribbon">
         <Group name="Insert">
-          <Tb icon={<MapIcon />} label="Map frame" on={tool?.kind === "map"} onClick={() => insert("map")} title="Draw a map frame on the page" />
+          {gisMaps.length > 1
+            ? <Menu label="Which map should the frame show?" align="start" className={tool?.kind === "map" ? "is-on" : ""}
+                trigger={<span className="ws-tb"><span aria-hidden="true" className="ws-tb-icon"><MapIcon /></span>Map frame<ChevronDown size={12} aria-hidden="true" /></span>}
+                items={[{ label: "Which map should the frame show?", disabled: true, onSelect: () => undefined }, { label: "", divider: true, onSelect: () => undefined },
+                  ...gisMaps.map((g) => ({ label: g.id === mapId ? `${g.name} (open)` : g.name, checked: tool?.kind === "map" && tool.mapId === g.id, onSelect: () => insert("map", undefined, g.id) }))]} />
+            : <Tb icon={<MapIcon />} label="Map frame" on={tool?.kind === "map"} onClick={() => insert("map")} title="Draw a map frame on the page" />}
           <Tb icon={<Rows />} label="Legend" on={tool?.kind === "legend"} onClick={() => insert("legend")} />
           <Tb icon={<Compass />} label="North arrow" on={tool?.kind === "north"} onClick={() => insert("north")} />
           <Tb icon={<Ruler />} label="Scale bar" on={tool?.kind === "scalebar"} onClick={() => insert("scalebar")} />
@@ -630,7 +653,7 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
           <div className="ws-pane-head"><h2 className="ws-pane-title">{one ? one.name : sel.length > 1 ? `${sel.length} elements` : "Page"}</h2></div>
           <div className="lv-props-body">
             <ErrorText error={error} />
-            {tool && <p className="lv-tip">Draw a box on the page for the {KIND_NAMES[tool.kind].toLowerCase()}, or click to place it at its usual size. Esc cancels.</p>}
+            {tool && <p className="lv-tip">Draw a box on the page for the {tool.mapId ? `“${gisMaps.find((g) => g.id === tool.mapId)?.name ?? "map"}” map frame` : KIND_NAMES[tool.kind].toLowerCase()}, or click to place it at its usual size. Esc cancels.</p>}
             {one ? <ElementForm el={one} doc={doc} gisMaps={gisMaps} mapId={mapId} onChange={(p) => change(one.id, p)} onView={() => useView(one.id)} onNavigate={() => setActive(one.id)} />
               : sel.length > 1 ? <p className="ws-muted">Drag them together, or use the arrow keys (Shift for 5 mm). Arrange changes their order.</p>
               : <PageForm doc={doc} onPage={setPage} onChoose={choosePage} onDpi={(dpi) => setDoc((d) => ({ ...d, dpi }))} />}
