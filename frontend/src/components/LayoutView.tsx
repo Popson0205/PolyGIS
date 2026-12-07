@@ -73,7 +73,7 @@ const firstLayout = (map: MapLibre, title: string, t: Partial<LayoutSettings> = 
  *  on the page, listed in drawing order in Contents and set in the Element pane. Double-click a map frame to move and
  *  scale the map inside it. Export the page as a PDF (vector text and lines, maps as pictures) or a PNG; save
  *  layouts with the project. */
-export default function LayoutView({ project, layers, crs, me, map, canSave, onClose, embedded, layoutId, gisMaps = [], mapId = null, allLayers, onSaved, onDeleted, hidden, onDirty, draftKey }: {
+export default function LayoutView({ project, layers, crs, me, map, canSave, onClose, embedded, layoutId, gisMaps = [], mapId = null, allLayers, onSaved, onDeleted, hidden, onDirty }: {
   project: Project; layers: Layer[]; crs?: CrsDef; me: Me; map: MapLibre; canSave: boolean; onClose: () => void;
   /** In a view tab of the workspace, rather than over it. */
   embedded?: boolean;
@@ -83,28 +83,18 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
   gisMaps?: GisMap[]; mapId?: string | null; allLayers?: Layer[];
   onSaved?: (l: SavedLayout) => void; onDeleted?: (id: string) => void;
   /** Another view tab is in front: keys are left alone. */
-  hidden?: boolean; onDirty?: (dirty: boolean) => void; draftKey?: string;
+  hidden?: boolean; onDirty?: (dirty: boolean) => void;
 }) {
   const toast = useToast();
   // a new layout's frames show the map that is open now, and keep showing it when another map is opened
   const bind = (d: LayoutDoc): LayoutDoc => (mapId ? { ...d, elements: d.elements.map((e) => (e.kind === "map" && !e.mapId ? { ...e, mapId } : e)) } : d);
   // with several maps, which one a frame shows is the person's choice: a new sheet starts without a map frame
   const bare = (d: LayoutDoc): LayoutDoc => (gisMaps.length > 1 ? { ...d, elements: d.elements.filter((e) => e.kind !== "map") } : d);
-  // edits not yet saved are kept in this browser, and come back after a refresh
-  const [draft0] = useState<LayoutDoc | null>(() => {
-    if (!draftKey) return null;
-    try {
-      const t = localStorage.getItem(draftKey);
-      const c = map.getCenter();
-      return t ? docFrom(JSON.parse(t), { center: [c.lng, c.lat], scale: 10000, title: project.name }) : null;
-    } catch { return null; }
-  });
-  const useDraft = useRef(true);
-  const [doc, setDocState] = useState<LayoutDoc>(() => draft0 ?? bare(bind(firstLayout(map, project.name))));
+  const [doc, setDocState] = useState<LayoutDoc>(() => bare(bind(firstLayout(map, project.name))));
   const undo = useRef<LayoutDoc[]>([]);
   const redo = useRef<LayoutDoc[]>([]);
   const [, bump] = useState(0);
-  const [dirty, setDirty] = useState(!!draft0);
+  const [dirty, setDirty] = useState(false);
   const [saved, setSaved] = useState<SavedLayout[]>([]);
   const [current, setCurrent] = useState<SavedLayout | null>(null);
   const [sel, setSel] = useState<string[]>([]);
@@ -146,11 +136,9 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
       setSaved(ls);
       const want = layoutId ?? (() => { try { return localStorage.getItem(`polygis-layout:${project.id}`); } catch { return null; } })();
       const l = want ? ls.find((x) => x.id === want) : null;
-      const keep = useDraft.current ? draft0 : null;                        // the first time only: later loads are of what was just saved
-      useDraft.current = false;
       if (l) {
         const c = map.getCenter();
-        setCurrent(l); setDocState(keep ?? docFrom(l.settings, { center: [c.lng, c.lat], scale: 10000, title: project.name }));
+        setCurrent(l); setDocState(docFrom(l.settings, { center: [c.lng, c.lat], scale: 10000, title: project.name }));
       }
     }, () => undefined);
   }, [project.id, layoutId]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -182,7 +170,6 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
     };
   }, [layers, every, gisMaps, mapId, doc, crs, me, map, measure, project.name]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-<<<<<<< HEAD
   const docRef = useRef(doc); docRef.current = doc;
   const curRef = useRef(current); curRef.current = current;
   const autoBusy = useRef(false);
@@ -209,14 +196,6 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
     return () => window.clearTimeout(t);
   }, [doc, dirty, canSave, saveTick]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (current) { try { localStorage.setItem(`polygis-layout:${project.id}`, current.id); } catch { /* private window */ } } }, [current?.id, project.id]);   // eslint-disable-line react-hooks/exhaustive-deps
-=======
-  useEffect(() => {
-    if (!draftKey) return;
-    if (!dirty) { try { localStorage.removeItem(draftKey); } catch { /* none kept */ } return; }
-    const t = window.setTimeout(() => { try { localStorage.setItem(draftKey, JSON.stringify(doc)); } catch { /* full or private */ } }, 400);
-    return () => window.clearTimeout(t);
-  }, [doc, dirty, draftKey]);
->>>>>>> d0add8e (Print studio: unsaved print sheets and edits are kept in the browser and come back after a refresh)
   useEffect(() => { onDirty?.(dirty && canSave); }, [dirty, canSave]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- the page on screen ----------
@@ -547,7 +526,6 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
         setCurrent(c); setSaved((x) => [c, ...x]); onSaved?.(c);
         toast(`${c.name} saved with the project.`, "success");
       }
-      if (draftKey) { try { localStorage.removeItem(draftKey); } catch { /* none kept */ } }
       setDirty(false);
     } catch (e) { setError(e instanceof ApiError ? e : new Error("Could not save the print sheet.")); }
   }
@@ -564,7 +542,7 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
     setDocState(l ? docFrom(l.settings, { center: [c.lng, c.lat], scale: 10000, title: project.name }) : bare(bind(firstLayout(map, project.name))));
     undo.current = []; redo.current = []; setSel([]); setActive(null); setDirty(false); setPics({});
   };
-  const close = () => { if (dirty && canSave && !window.confirm("Close the print sheet without saving it?")) return; if (draftKey) { try { localStorage.removeItem(draftKey); } catch { /* none kept */ } } onClose(); };
+  const close = () => { if (dirty && canSave && !window.confirm("Close the print sheet without saving it?")) return; onClose(); };
 
   // ---------- what is drawn over the page ----------
   const toPx = (r: Rect) => ({ left: r.x * k, top: r.y * k, width: r.w * k, height: r.h * k });

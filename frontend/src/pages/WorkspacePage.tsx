@@ -23,7 +23,6 @@ import type { Tool as GpTool } from "../lib/types";
 import PolyEarth, { useEarthJobs } from "../components/PolyEarth";
 import LayerPanel from "../components/LayerPanel";
 import LayoutView from "../components/LayoutView";
-import { dropSheetDraft, hasSheetDraft, sheetDraftKey } from "../lib/layoutDoc";
 import Catalog, { ViewTabs, isNewLayout, viewKey, type ViewTab } from "../components/Catalog";
 import CoordinatePane, { SightPane } from "../components/Military";
 import { SymbolsPane } from "../components/MilSymbols";
@@ -200,7 +199,7 @@ export default function WorkspacePage({ me, onSignOut }: { me: Me; onSignOut: ()
         if (vs.length) return vs;
         let saved: { views: ViewTab[]; now: string } | null = null;
         try { saved = JSON.parse(localStorage.getItem(`polygis-views-${id}`) ?? "null"); } catch { /* none kept */ }
-        const ok = (saved?.views ?? []).filter((v) => (v.kind === "map" ? ms.some((m) => m.id === v.id) : !isNewLayout(v.id) || hasSheetDraft(id, v.id)));
+        const ok = (saved?.views ?? []).filter((v) => (v.kind === "map" ? ms.some((m) => m.id === v.id) : !isNewLayout(v.id)));
         const list = ok.some((v) => v.kind === "map" && v.id === mid) ? ok : [{ kind: "map", id: mid } as ViewTab, ...ok];
         const now = saved?.now && list.some((v) => viewKey(v) === saved!.now) && saved.now.startsWith("layout:") ? saved.now : `map:${mid}`;
         setViewNow(now);
@@ -232,7 +231,7 @@ export default function WorkspacePage({ me, onSignOut }: { me: Me; onSignOut: ()
   });
   useEffect(() => {
     if (!views.length) return;
-    try { localStorage.setItem(`polygis-views-${id}`, JSON.stringify({ views, now: viewNow })); } catch { /* not kept */ }
+    try { localStorage.setItem(`polygis-views-${id}`, JSON.stringify({ views: views.filter((v) => v.kind === "map" || !isNewLayout(v.id)), now: viewNow })); } catch { /* not kept */ }
   }, [views, viewNow, id]);
   const replaceLayer = (l: Layer) => setLayers((ls) => ls.map((x) => (x.id === l.id ? l : x)));
   const refreshLayer = async (lid: string) => {
@@ -729,7 +728,6 @@ export default function WorkspacePage({ me, onSignOut }: { me: Me; onSignOut: ()
     const k = viewKey(v);
     if (ask && v.kind === "layout" && dirtyLayouts[v.id] && !window.confirm("Close the layout without saving it?")) return;
     const rest = views.filter((x) => viewKey(x) !== k);
-    if (v.kind === "layout") dropSheetDraft(id, v.id);                       // closed on purpose: its unsaved edits go too
     if (v.kind === "map" && !rest.some((x) => x.kind === "map")) return;     // a map stays open
     setViews(rest);
     setDirtyLayouts((d) => { const { [v.id]: _, ...o } = d; return o; });
@@ -1366,7 +1364,7 @@ export default function WorkspacePage({ me, onSignOut }: { me: Me; onSignOut: ()
         onClose={() => { setGeorefOpen(false); setGeorefFile(null); setGeorefLayer(null); }}
         onDone={(l) => { setGeorefOpen(false); setGeorefFile(null); setGeorefLayer(null); setLayers((cur) => (cur.some((x) => x.id === l.id) ? cur.map((x) => (x.id === l.id ? l : x)) : [...cur, l])); setActiveId(l.id); if (l.bbox) zoomTo(l.bbox); }} />}
       {map.current && views.filter((v) => v.kind === "layout").map((v) => (
-        <LayoutView key={layoutKeys.current[v.id] ?? v.id} embedded hidden={viewNow !== viewKey(v)} layoutId={isNewLayout(v.id) ? null : v.id} draftKey={sheetDraftKey(id, v.id)}
+        <LayoutView key={layoutKeys.current[v.id] ?? v.id} embedded hidden={viewNow !== viewKey(v)} layoutId={isNewLayout(v.id) ? null : v.id}
           project={project} layers={layers} crs={crs} me={me} map={map.current!} canSave={canEdit && layoutsAllowed} gisMaps={maps} mapId={mapId} allLayers={allLayers}
           onClose={() => closeView(v, false)} onDirty={(d) => setDirtyLayouts((x) => (!!x[v.id] === d ? x : { ...x, [v.id]: d }))}
           onSaved={(l) => {
