@@ -134,7 +134,8 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
   useEffect(() => {
     api.layouts(project.id).then((ls) => {
       setSaved(ls);
-      const l = layoutId ? ls.find((x) => x.id === layoutId) : null;
+      const want = layoutId ?? (() => { try { return localStorage.getItem(`polygis-layout:${project.id}`); } catch { return null; } })();
+      const l = want ? ls.find((x) => x.id === want) : null;
       if (l) {
         const c = map.getCenter();
         setCurrent(l); setDocState(docFrom(l.settings, { center: [c.lng, c.lat], scale: 10000, title: project.name }));
@@ -160,7 +161,7 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
 
   const ctx: LayoutContext = useMemo(() => {
     const style = map.getStyle();
-    const credits = Array.from(new Set(Object.values(style.sources).map((x) => ("attribution" in x ? String(x.attribution ?? "") : ""))
+    const credits = Array.from(new Set(Object.values(style?.sources ?? {}).map((x) => ("attribution" in x ? String(x.attribution ?? "") : ""))
       .map((a) => a.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean))).join("; ");
     return {
       layers, layersOf: (frame: string | null) => layersIn(frameMap(mapFor(doc, frame))), crs, measure, author: me.name, org: me.org_name ?? undefined, credits: credits || undefined, project: project.name,
@@ -169,6 +170,32 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
     };
   }, [layers, every, gisMaps, mapId, doc, crs, me, map, measure, project.name]);   // eslint-disable-line react-hooks/exhaustive-deps
 
+  const docRef = useRef(doc); docRef.current = doc;
+  const curRef = useRef(current); curRef.current = current;
+  const autoBusy = useRef(false);
+  const [saveTick, setSaveTick] = useState(0);
+  useEffect(() => {          // the sheet saves itself a moment after each change, so a refresh never loses it
+    if (!dirty || !canSave) return;
+    const t = window.setTimeout(async () => {
+      if (autoBusy.current) return;
+      autoBusy.current = true;
+      const snap = docRef.current;
+      try {
+        const cur = curRef.current;
+        if (cur) {
+          const u = await api.updateLayout(cur.id, { settings: snap });
+          setCurrent(u); setSaved((x) => [u, ...x.filter((y) => y.id !== u.id)]);
+        } else {
+          const c = await api.createLayout(project.id, `${project.name}, ${snap.page} ${snap.orientation}`, snap);
+          setCurrent(c); setSaved((x) => [c, ...x]); onSaved?.(c);
+        }
+        if (docRef.current === snap) setDirty(false);
+      } catch { /* the Save button shows the error */ }
+      finally { autoBusy.current = false; if (docRef.current !== snap) setSaveTick((x) => x + 1); }
+    }, 1500);
+    return () => window.clearTimeout(t);
+  }, [doc, dirty, canSave, saveTick]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (current) { try { localStorage.setItem(`polygis-layout:${project.id}`, current.id); } catch { /* private window */ } } }, [current?.id, project.id]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { onDirty?.(dirty && canSave); }, [dirty, canSave]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- the page on screen ----------
@@ -923,7 +950,7 @@ function PageOptions({ withSize = false }: { withSize?: boolean }) {
 }
 
 function PageForm({ doc, onPage, onChoose, onDpi }: { doc: LayoutDoc; onPage: (p: Partial<Pick<LayoutDoc, "page" | "orientation" | "custom">>, rescale: boolean) => void; onChoose: (id: string, rescale: boolean) => void; onDpi: (d: number) => void }) {
-  const [rescale, setRescale] = useState(true);
+  const [rescale, setRescale] = useState(false);
   const px = mapsOf(doc)[0] ? mapPixels(mapsOf(doc)[0], doc.dpi) : null;
   return (
     <div className="ws-form">
