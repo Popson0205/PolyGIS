@@ -161,7 +161,7 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
 
   const ctx: LayoutContext = useMemo(() => {
     const style = map.getStyle();
-    const credits = Array.from(new Set(Object.values(style.sources).map((x) => ("attribution" in x ? String(x.attribution ?? "") : ""))
+    const credits = Array.from(new Set(Object.values(style?.sources ?? {}).map((x) => ("attribution" in x ? String(x.attribution ?? "") : ""))
       .map((a) => a.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean))).join("; ");
     return {
       layers, layersOf: (frame: string | null) => layersIn(frameMap(mapFor(doc, frame))), crs, measure, author: me.name, org: me.org_name ?? undefined, credits: credits || undefined, project: project.name,
