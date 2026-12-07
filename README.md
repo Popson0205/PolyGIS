@@ -277,11 +277,11 @@ Tests: `cd backend && cp .env.test.example .env.test && python -m pytest` (a `gi
 
 ## Add data from disk (no upload, no copying)
 
-Set `POLYGIS_BROWSE_ROOTS` to the folders PolyGIS may read, and mount your drives read-only into the container:
+Set `BROWSE_ROOTS` to the folders PolyGIS may read, and mount your drives read-only into the container:
 
 ```yaml
 environment:
-  POLYGIS_BROWSE_ROOTS: /host/c,/host/d
+  BROWSE_ROOTS: /host/c,/host/d
 volumes:
   - /mnt/c:/host/c:ro
   - /mnt/d:/host/d:ro

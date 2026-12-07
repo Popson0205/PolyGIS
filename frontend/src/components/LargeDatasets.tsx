@@ -21,6 +21,7 @@ export default function LargeDatasets({ projectId, onImported }: { projectId: st
   const [jobs, setJobs] = useState<ImportJob[]>([]);
   const [naming, setNaming] = useState<string | null>(null);
   const [name, setName] = useState("");
+  const [epsg, setEpsg] = useState("");
   const [err, setErr] = useState("");
   const [disk, setDisk] = useState<DiskListing | null>(null);
   const [diskOn, setDiskOn] = useState<boolean | null>(null);   // null = still checking
@@ -64,8 +65,8 @@ export default function LargeDatasets({ projectId, onImported }: { projectId: st
 
   const start = async (source: string, fallback: string) => {
     const n = name.trim() || fallback;
-    setNaming(null); setName("");
-    try { await api.startImport(projectId, { source, name: n }); toast(`Importing ${n}…`, "info"); await loadJobs(); }
+    setNaming(null); setName(""); setEpsg("");
+    try { const e = parseInt(epsg, 10); await api.startImport(projectId, { source, name: n, ...(e > 0 ? { epsg: e } : {}) }); toast(`Importing ${n}…`, "info"); await loadJobs(); }
     catch (e) { toast(e instanceof Error ? e.message : "Could not start the import.", "error"); }
   };
 
@@ -96,6 +97,8 @@ export default function LargeDatasets({ projectId, onImported }: { projectId: st
               <input className="cat-rename" autoFocus placeholder={e.name.replace(/\.[^.]+$/, "")} value={name} aria-label="Layer name"
                 onChange={(ev) => setName(ev.target.value)}
                 onKeyDown={(ev) => { if (ev.key === "Enter") void start(e.path, e.name.replace(/\.[^.]+$/, "")); if (ev.key === "Escape") { setNaming(null); setName(""); } }} />
+              <input className="cat-rename" style={{ width: 70 }} placeholder="EPSG?" inputMode="numeric" value={epsg} aria-label="Source EPSG, only if the file has no coordinate system"
+                onChange={(ev) => setEpsg(ev.target.value)} />
               <IconButton label="Start import" onClick={() => void start(e.path, e.name.replace(/\.[^.]+$/, ""))}><Plus size={15} /></IconButton>
             </li>
           ) : (
