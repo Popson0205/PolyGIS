@@ -134,7 +134,8 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
   useEffect(() => {
     api.layouts(project.id).then((ls) => {
       setSaved(ls);
-      const l = layoutId ? ls.find((x) => x.id === layoutId) : null;
+      const want = layoutId ?? (() => { try { return localStorage.getItem(`polygis-layout:${project.id}`); } catch { return null; } })();
+      const l = want ? ls.find((x) => x.id === want) : null;
       if (l) {
         const c = map.getCenter();
         setCurrent(l); setDocState(docFrom(l.settings, { center: [c.lng, c.lat], scale: 10000, title: project.name }));
@@ -169,6 +170,32 @@ export default function LayoutView({ project, layers, crs, me, map, canSave, onC
     };
   }, [layers, every, gisMaps, mapId, doc, crs, me, map, measure, project.name]);   // eslint-disable-line react-hooks/exhaustive-deps
 
+  const docRef = useRef(doc); docRef.current = doc;
+  const curRef = useRef(current); curRef.current = current;
+  const autoBusy = useRef(false);
+  const [saveTick, setSaveTick] = useState(0);
+  useEffect(() => {          // the sheet saves itself a moment after each change, so a refresh never loses it
+    if (!dirty || !canSave) return;
+    const t = window.setTimeout(async () => {
+      if (autoBusy.current) return;
+      autoBusy.current = true;
+      const snap = docRef.current;
+      try {
+        const cur = curRef.current;
+        if (cur) {
+          const u = await api.updateLayout(cur.id, { settings: snap });
+          setCurrent(u); setSaved((x) => [u, ...x.filter((y) => y.id !== u.id)]);
+        } else {
+          const c = await api.createLayout(project.id, `${project.name}, ${snap.page} ${snap.orientation}`, snap);
+          setCurrent(c); setSaved((x) => [c, ...x]); onSaved?.(c);
+        }
+        if (docRef.current === snap) setDirty(false);
+      } catch { /* the Save button shows the error */ }
+      finally { autoBusy.current = false; if (docRef.current !== snap) setSaveTick((x) => x + 1); }
+    }, 1500);
+    return () => window.clearTimeout(t);
+  }, [doc, dirty, canSave, saveTick]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (current) { try { localStorage.setItem(`polygis-layout:${project.id}`, current.id); } catch { /* private window */ } } }, [current?.id, project.id]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { onDirty?.(dirty && canSave); }, [dirty, canSave]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- the page on screen ----------
