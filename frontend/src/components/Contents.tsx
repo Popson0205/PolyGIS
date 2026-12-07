@@ -1,7 +1,7 @@
 import {
   AlertTriangle, ArrowLeftRight, ChevronRight, ClipboardPaste, Copy, Database, Download, Eraser, FilePlus2, Filter, Info, Layers, ListFilter, Eye, EyeOff,
   Link2, LocateFixed, Map as MapIcon, RefreshCw, MousePointerSquareDashed, PanelLeftClose, PenLine, Ratio, Scan, Search, SlidersHorizontal, SquareMousePointer, Table2, Tag,
-  Tags, Trash2, X, ZoomIn,
+  Tags, Trash2, Type, X, ZoomIn,
 } from "lucide-react";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { colour } from "../lib/mapstyle";
@@ -107,6 +107,7 @@ export default function Contents({ projectName, layers, activeId, editingId, can
       { label: "Select by place…", icon: <LocateFixed size={15} />, onSelect: () => onSelection(l, "location") },
     ];
     return [
+      { label: "Rename", icon: <Type size={15} />, hint: "F2", disabled: !canEdit, onSelect: () => setRenaming(l.id) },
       { label: "Copy", icon: <Copy size={15} />, hint: "Ctrl+C", onSelect: () => copy(l) },
       { label: "Paste properties", icon: <ClipboardPaste size={15} />, hint: "Ctrl+Shift+V", disabled: !canEdit || !pasteable(l), onSelect: () => copied.current && onPaste(l, copied.current) },
       ...(canEdit ? [{ label: "Remove", icon: <Trash2 size={15} />, hint: "Delete", danger: true, onSelect: () => onRemove(l) }] : []),
@@ -154,7 +155,7 @@ export default function Contents({ projectName, layers, activeId, editingId, can
       onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.currentTarget.value = l.name; e.currentTarget.blur(); } e.stopPropagation(); }} />
   ) : (
     <button type="button" className="ct-name" onClick={() => onActivate(l.id)} onDoubleClick={() => onPanel(l, "symbology")} onKeyDown={(e) => keys(e, l)}
-      onContextMenu={(e) => openMenu(e, l)} aria-current={l.id === activeId || undefined} title={`${l.name}: ${size(l)}. Double-click for its properties; F2 renames it.`}>
+      onContextMenu={(e) => openMenu(e, l)} aria-current={l.id === activeId || undefined} title={`${l.name}: ${size(l)}. Right-click and choose Rename, or press F2, to rename it; double-click for its properties.`}>
       <span>{l.name}</span>
       {broken(l) && <AlertTriangle size={14} className="ct-broken" aria-label="The data cannot be found" />}
       {l.id === editingId && <em className="ws-tag">Editing</em>}

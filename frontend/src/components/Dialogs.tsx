@@ -170,12 +170,38 @@ export function SelectByLocation({ layer, layers, selection, onDone, onClose }: 
   );
 }
 
-export function Export({ layer, selected, epsg, onClose }: { layer: Layer; selected: number[]; epsg: number; onClose: () => void }) {
+const EXT: Record<string, string> = { gpkg: "gpkg", shp: "zip", geojson: "geojson", csv: "csv", kml: "kml" };
+const safeName = (s: string) => s.replace(/[^\p{L}\p{N} ._-]+/gu, "").trim().slice(0, 80) || "layer";
+
+/** Exports a layer as a download; if asked, the exported file is also added to the map as a new layer. */
+export function Export({ layer, selected, epsg, projectId, onAdded, onClose }: {
+  layer: Layer; selected: number[]; epsg: number; projectId?: string; onAdded?: (l: Layer[]) => void; onClose: () => void;
+}) {
   const [fmt, setFmt] = useState("gpkg");
+  const [addToMap, setAddToMap] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<unknown>(null);
   const [crs, setCrs] = useState<number | null>(epsg);
   const [onlySel, setOnlySel] = useState(selected.length > 0);
-  const [error] = useState<unknown>(null);
   const keepsWgs = fmt === "geojson" || fmt === "kml";
+  const canAdd = !!projectId && !!onAdded && fmt !== "csv";           // a CSV of WKT is a table: it cannot be placed without choosing its columns
+  const url = exportUrl(layer.id, fmt, keepsWgs ? 4326 : crs ?? 4326, onlySel ? selected : undefined);
+  /** Fetches the file, saves it, and adds it to the map as well when that was asked for. */
+  async function exportAndAdd() {
+    setBusy(true); setErr(null);
+    try {
+      const res = await fetch(url, { credentials: "same-origin", headers: { "X-GeoEstate": "1" } });
+      if (!res.ok) throw new ApiError(res.status, "Could not export the layer.");
+      const blob = await res.blob();
+      const name = `${safeName(layer.name)}.${EXT[fmt] ?? fmt}`;
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      const added = await api.importFile(projectId!, new File([blob], name, { type: blob.type }), keepsWgs ? undefined : crs ?? undefined);
+      onAdded!(added);
+      onClose();
+    } catch (x) { setErr(x); } finally { setBusy(false); }
+  }
   return (
     <Dialog title={`Export ${layer.name}`} onClose={onClose}>
       <div className="ws-form">
@@ -185,9 +211,12 @@ export function Export({ layer, selected, epsg, onClose }: { layer: Layer; selec
             <option value="csv">CSV with WKT geometry</option><option value="kml">KML (Google Earth)</option></select></label>
         {keepsWgs ? <p className="ws-muted">GeoJSON and KML are always in WGS 84.</p> : <CrsPicker value={crs} onChange={setCrs} label="In the coordinate system" />}
         <label className="ws-check"><input type="checkbox" checked={onlySel} disabled={!selected.length} onChange={(e) => setOnlySel(e.target.checked)} /> Only the {selected.length.toLocaleString("en-GB")} selected</label>
-        <ErrorText error={error} />
+        {canAdd && <label className="ws-check"><input type="checkbox" checked={addToMap} onChange={(e) => setAddToMap(e.target.checked)} /> Also add the exported layer to the map</label>}
+        <ErrorText error={err} />
         <div className="ws-row">
-          <a className="ge-btn ge-btn-primary" href={exportUrl(layer.id, fmt, keepsWgs ? 4326 : crs ?? 4326, onlySel ? selected : undefined)} onClick={() => setTimeout(onClose, 300)}>Download</a>
+          {addToMap && canAdd
+            ? <Button variant="primary" busy={busy} onClick={() => void exportAndAdd()}>Download and add to the map</Button>
+            : <a className="ge-btn ge-btn-primary" href={url} onClick={() => setTimeout(onClose, 300)}>Download</a>}
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
         </div>
       </div>

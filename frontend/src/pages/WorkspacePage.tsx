@@ -1354,7 +1354,9 @@ export default function WorkspacePage({ me, onSignOut }: { me: Me; onSignOut: ()
       {dialog === "new" && <NewLayer projectId={id} onClose={() => setDialog(null)} onDone={(l) => { setLayers((cur) => [...cur, l]); setDialog(null); startEditing(l.id, l); }} />}
       {dialog === "attr" && active && <SelectByAttributes layer={active} onClose={() => setDialog(null)} onDone={(s, add) => applySelection(active.id, s, add)} />}
       {dialog === "loc" && active && <SelectByLocation layer={active} layers={layers} selection={selection} onClose={() => setDialog(null)} onDone={(s, add) => applySelection(active.id, s, add)} />}
-      {dialog === "export" && active && <Export layer={active} selected={sel(active.id)} epsg={project.display_epsg} onClose={() => setDialog(null)} />}
+      {dialog === "export" && active && <Export layer={active} selected={sel(active.id)} epsg={project.display_epsg} projectId={id} onClose={() => setDialog(null)}
+        onAdded={(ls) => { setLayers((cur) => [...cur, ...ls]); if (ls.length) { setActiveId(ls[ls.length - 1].id); if (ls[0].bbox) zoomTo(ls[0].bbox); } setLeftOpen(true);
+          toast(ls.length === 1 ? `${ls[0].name} added to the map.` : `${ls.length} layers added to the map.`, "success"); }} />}
       {modelsOpen && <ModelBuilder projectId={id} layers={layers} canEdit={canEdit} rasterAllowed={me.features.includes("raster")} onClose={() => setModelsOpen(false)}
         onDone={(ls) => { if (!ls.length) return; setLayers((cur) => [...cur, ...ls]); setActiveId(ls[ls.length - 1].id); if (ls[ls.length - 1].bbox) zoomTo(ls[ls.length - 1].bbox!); toast(ls.length === 1 ? `${ls[0].name} added to the map.` : `${ls.length} layers added to the map.`, "success"); }} />}
       {georefOpen && <Georeference projectId={id} layers={layers} canEdit={canEdit} file={georefFile} layerId={georefLayer}
