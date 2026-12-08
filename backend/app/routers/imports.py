@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from pathlib import Path
 from uuid import UUID
 
@@ -94,7 +95,12 @@ async def browse(path: str = "", user=Depends(need("viewer"))):
         raise Problem(404, "That folder is not available.", code="not_found")
     entries = []
     try:
-        for c in sorted(p.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower())):
+        def _isdir(x: Path) -> bool:
+            try:
+                return x.is_dir()
+            except OSError:
+                return False
+        for c in sorted(p.iterdir(), key=lambda x: (not _isdir(x), x.name.lower())):
             if c.name.startswith(".") or c.name.startswith("$"):
                 continue
             try:
@@ -209,7 +215,9 @@ def _ingest_sync(import_id, layer_id, path: str, srid: int, chunk: int, layer: s
     tmp = f"ing_{import_id.hex}"
     conn = psycopg.connect(settings.database_url, autocommit=True, options=OPTIONS)
     count = 0
+    t0 = time.perf_counter()
     try:
+        conn.execute("SET synchronous_commit = off")     # the layer is deleted if the import fails, so no need to fsync every step
         conn.execute("UPDATE imports SET status = 'running', updated_at = now() WHERE id = %s", (import_id,))
         conn.execute(f'CREATE UNLOGGED TABLE "{tmp}" (wkb text, props text)')
         buf: list[tuple[bytes, dict]] = []
@@ -231,6 +239,7 @@ def _ingest_sync(import_id, layer_id, path: str, srid: int, chunk: int, layer: s
                 flush()
         flush()
 
+        t_read = time.perf_counter() - t0
         # One bulk reprojection into the real features table (PostGIS does it in C).
         conn.execute(
             'INSERT INTO features (layer_id, geom, props) '
@@ -238,8 +247,11 @@ def _ingest_sync(import_id, layer_id, path: str, srid: int, chunk: int, layer: s
             f'FROM "{tmp}"',
             (layer_id, srid))
         conn.execute(f'DROP TABLE IF EXISTS "{tmp}"')
-        conn.execute("UPDATE imports SET status = 'done', features = %s, updated_at = now() WHERE id = %s", (count, import_id))
-        log.info("large import %s done: %s features", import_id, count)
+        t_all = time.perf_counter() - t0
+        note = f"read {t_read:.1f}s, load {t_all - t_read:.1f}s"
+        conn.execute("UPDATE imports SET status = 'done', features = %s, message = %s, updated_at = now() WHERE id = %s",
+                     (count, note, import_id))
+        log.info("large import %s done: %s features (%s)", import_id, count, note)
     except Exception as e:  # noqa: BLE001
         log.exception("large import %s failed", import_id)
         try:

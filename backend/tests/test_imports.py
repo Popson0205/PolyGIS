@@ -154,3 +154,16 @@ def test_gdb_folder_is_selectable(person, tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "browse_roots", str(tmp_path))
     es = person(role="owner", name="Ed").get("/imports/browse", params={"path": str(tmp_path)}).json()["entries"]
     assert es == [{"name": "x.gdb", "path": str((tmp_path / "x.gdb").resolve()), "kind": "file", "size": 0}]
+
+
+def test_browse_survives_unreadable_entry(person, tmp_path, monkeypatch):
+    (tmp_path / "ok").mkdir(); _tiny(tmp_path / "a.geojson")
+    monkeypatch.setattr(settings, "browse_roots", str(tmp_path))
+    real = Path.is_dir
+    def flaky(self, *a, **k):
+        if self.name == "ok":
+            raise PermissionError("denied")
+        return real(self, *a, **k)
+    monkeypatch.setattr(Path, "is_dir", flaky)
+    r = person(role="owner", name="Ed").get("/imports/browse", params={"path": str(tmp_path)})
+    assert r.status_code == 200 and "a.geojson" in {e["name"] for e in r.json()["entries"]}
