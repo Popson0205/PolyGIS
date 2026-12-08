@@ -267,6 +267,7 @@ def _ingest_sync(import_id, layer_id, path: str, srid: int, chunk: int, layer: s
     try:
         path_p, stage_dir = _stage_local(Path(path))
         t_stage = time.perf_counter() - t0
+        conn.execute("SET statement_timeout = 0")        # the app's 30 s per-statement limit is for web requests, not a national load
         conn.execute("SET synchronous_commit = off")     # the layer is deleted if the import fails, so no need to fsync every step
         conn.execute("UPDATE imports SET status = 'running', updated_at = now() WHERE id = %s", (import_id,))
         conn.execute(f'CREATE UNLOGGED TABLE "{tmp}" (wkb text, props text)')

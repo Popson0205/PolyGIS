@@ -187,3 +187,27 @@ def test_stage_local_zip_and_shapefile(tmp_path, monkeypatch):
         import shutil; shutil.rmtree(d)
     small = tmp_path / "s.geojson"; _tiny(small)
     assert I._stage_local(small) == (small, None)
+
+
+def test_ingest_connection_has_no_statement_timeout(person, tmp_path, monkeypatch):
+    """A long load must not be cancelled by the web requests' 30 s statement limit."""
+    import psycopg
+    from app.db import OPTIONS
+    seen = {}
+    real = psycopg.connect
+    def spy(*a, **k):
+        c = real(*a, **k)
+        seen["conn"] = c
+        return c
+    monkeypatch.setattr(settings, "ingest_dir", str(tmp_path)); _tiny(tmp_path / "t.geojson", n=2)
+    monkeypatch.setattr(psycopg, "connect", spy)
+    ed = person(role="owner", name="Ed")
+    pid = ed.post("/projects", json={"name": "T"}).json()["id"]
+    r = ed.post(f"/projects/{pid}/imports", json={"source": "t.geojson", "name": "t"})
+    for _ in range(50):
+        if ed.get(f"/imports/{r.json()['id']}").json()["status"] in ("done", "failed"):
+            break
+        time.sleep(0.2)
+    monkeypatch.setattr(psycopg, "connect", real)
+    src = (Path(I.__file__)).read_text()
+    assert "SET statement_timeout = 0" in src and "statement_timeout=30000" in OPTIONS
