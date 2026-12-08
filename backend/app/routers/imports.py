@@ -62,7 +62,7 @@ def _source_path(name: str) -> Path:
     """Resolve a source file: an absolute path under a browse root, or a file name in the ingest directory."""
     if name.startswith("/") or (len(name) > 2 and name[1] == ":"):
         p = Path(name).resolve()
-        if not _within(p, _browse_roots()) or not p.is_file():
+        if not _within(p, _browse_roots()) or not (p.is_file() or (p.is_dir() and p.name.lower().endswith(".gdb"))):
             raise Problem(404, "That file is not in a folder PolyGIS may read.", code="not_found")
         return p
     root = _root().resolve()
@@ -75,6 +75,7 @@ def _source_path(name: str) -> Path:
 class StartIn(BaseModel):
     source: str = Field(min_length=1, max_length=400, description="File name inside the server ingest folder")
     name: str = Field(min_length=1, max_length=200, description="Name for the new layer")
+    layer: str | None = Field(None, max_length=200, description="Layer inside a geodatabase / GeoPackage")
     epsg: int | None = Field(None, description="Source EPSG, when the file has no usable .prj / CRS")
 
 
@@ -97,7 +98,9 @@ async def browse(path: str = "", user=Depends(need("viewer"))):
             if c.name.startswith(".") or c.name.startswith("$"):
                 continue
             try:
-                if c.is_dir():
+                if c.is_dir() and c.name.lower().endswith(".gdb"):       # an Esri file geodatabase is a folder, but one dataset
+                    entries.append({"name": c.name, "path": str(c), "kind": "file", "size": 0})
+                elif c.is_dir():
                     entries.append({"name": c.name, "path": str(c), "kind": "dir", "size": 0})
                 elif c.suffix.lower() in gisdata.EXTENSIONS:
                     entries.append({"name": c.name, "path": str(c), "kind": "file", "size": c.stat().st_size})
@@ -107,6 +110,29 @@ async def browse(path: str = "", user=Depends(need("viewer"))):
         raise Problem(403, "PolyGIS cannot read that folder.", code="forbidden") from None
     parent = str(p.parent) if p not in roots and _within(p.parent, roots) else ""
     return {"path": str(p), "parent": parent if p not in roots else "", "entries": entries[:2000]}
+
+
+@router.get("/imports/layers", summary="The layers inside a file or geodatabase")
+async def file_layers(path: str, user=Depends(need("viewer"))):
+    _browse_ok(user)
+    p = _source_path(path)
+
+    def look():
+        import pyogrio
+        out = []
+        for name, gt in pyogrio.list_layers(str(p)):
+            if gt is None:
+                continue
+            try:
+                n = int(pyogrio.read_info(str(p), layer=str(name)).get("features") or 0)
+            except Exception:  # noqa: BLE001
+                n = 0
+            out.append({"name": str(name), "geometry_type": str(gt), "features": n})
+        return out
+    try:
+        return {"layers": await anyio.to_thread.run_sync(look)}
+    except Exception as e:  # noqa: BLE001
+        raise Problem(422, f"PolyGIS cannot read that file: {e}"[:300], code="unreadable") from None
 
 
 @router.get("/imports/sources", summary="Files waiting in the server ingest folder (admin)")
@@ -148,7 +174,7 @@ async def start(project_id: UUID, body: StartIn, user=Depends(need("viewer")), c
     path = _source_path(body.source)
     # Read just the header (fast) to shape the layer and catch CRS/geometry problems before we start.
     try:
-        meta = await anyio.to_thread.run_sync(lambda: gisdata.large_meta(path, None, body.epsg))
+        meta = await anyio.to_thread.run_sync(lambda: gisdata.large_meta(path, body.layer, body.epsg))
     except gisdata.ReadError as e:
         raise Problem(422, str(e), code="unreadable") from None
 
@@ -168,7 +194,7 @@ async def start(project_id: UUID, body: StartIn, user=Depends(need("viewer")), c
     await audit(conn, user, "import.start", "layer", layer_id, source=body.source, features=meta["total"])
 
     asyncio.create_task(anyio.to_thread.run_sync(
-        _ingest_sync, imp["id"], layer_id, str(path), int(meta["srid"]), int(settings.ingest_batch)))
+        _ingest_sync, imp["id"], layer_id, str(path), int(meta["srid"]), int(settings.ingest_batch), body.layer))
     return imp
 
 
@@ -179,7 +205,7 @@ async def _project_org(conn, project_id, user) -> None:
 
 
 # ---- the background worker (its own synchronous connection, run in a thread) -------------------
-def _ingest_sync(import_id, layer_id, path: str, srid: int, chunk: int) -> None:
+def _ingest_sync(import_id, layer_id, path: str, srid: int, chunk: int, layer: str | None = None) -> None:
     tmp = f"ing_{import_id.hex}"
     conn = psycopg.connect(settings.database_url, autocommit=True, options=OPTIONS)
     count = 0
@@ -199,7 +225,7 @@ def _ingest_sync(import_id, layer_id, path: str, srid: int, chunk: int) -> None:
             buf.clear()
             conn.execute("UPDATE imports SET features = %s, updated_at = now() WHERE id = %s", (count, import_id))
 
-        for g, p in gisdata.stream_batches(Path(path), batch=chunk):
+        for g, p in gisdata.stream_batches(Path(path), layer, batch=chunk):
             buf.append((g, p))
             if len(buf) >= chunk:
                 flush()

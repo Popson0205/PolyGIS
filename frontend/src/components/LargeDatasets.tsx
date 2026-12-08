@@ -22,6 +22,8 @@ export default function LargeDatasets({ projectId, onImported }: { projectId: st
   const [naming, setNaming] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [epsg, setEpsg] = useState("");
+  const [layers, setLayers] = useState<{ name: string; geometry_type: string; features: number }[]>([]);
+  const [layer, setLayer] = useState("");
   const [err, setErr] = useState("");
   const [disk, setDisk] = useState<DiskListing | null>(null);
   const [diskOn, setDiskOn] = useState<boolean | null>(null);   // null = still checking
@@ -65,8 +67,8 @@ export default function LargeDatasets({ projectId, onImported }: { projectId: st
 
   const start = async (source: string, fallback: string) => {
     const n = name.trim() || fallback;
-    setNaming(null); setName(""); setEpsg("");
-    try { const e = parseInt(epsg, 10); await api.startImport(projectId, { source, name: n, ...(e > 0 ? { epsg: e } : {}) }); toast(`Importing ${n}…`, "info"); await loadJobs(); }
+    setNaming(null); setName(""); setEpsg(""); setLayers([]); setLayer("");
+    try { const e = parseInt(epsg, 10); await api.startImport(projectId, { source, name: n, ...(e > 0 ? { epsg: e } : {}), ...(layer ? { layer } : {}) }); toast(`Importing ${n}…`, "info"); await loadJobs(); }
     catch (e) { toast(e instanceof Error ? e.message : "Could not start the import.", "error"); }
   };
 
@@ -97,12 +99,19 @@ export default function LargeDatasets({ projectId, onImported }: { projectId: st
               <input className="cat-rename" autoFocus placeholder={e.name.replace(/\.[^.]+$/, "")} value={name} aria-label="Layer name"
                 onChange={(ev) => setName(ev.target.value)}
                 onKeyDown={(ev) => { if (ev.key === "Enter") void start(e.path, e.name.replace(/\.[^.]+$/, "")); if (ev.key === "Escape") { setNaming(null); setName(""); } }} />
+              {layers.length > 1 && (
+                <select className="cat-rename" aria-label="Layer in this file" value={layer}
+                  onChange={(ev) => { setLayer(ev.target.value); if (!name) setName(ev.target.value); }}>
+                  <option value="">Choose a layer…</option>
+                  {layers.map((l) => <option key={l.name} value={l.name}>{l.name} · {l.geometry_type} · {l.features.toLocaleString()}</option>)}
+                </select>
+              )}
               <input className="cat-rename" style={{ width: 70 }} placeholder="EPSG?" inputMode="numeric" value={epsg} aria-label="Source EPSG, only if the file has no coordinate system"
                 onChange={(ev) => setEpsg(ev.target.value)} />
               <IconButton label="Start import" onClick={() => void start(e.path, e.name.replace(/\.[^.]+$/, ""))}><Plus size={15} /></IconButton>
             </li>
           ) : (
-            <li key={e.path} className="cat-sub"><button type="button" className="cat-ds" onClick={() => { setNaming(e.path); setName(""); }} title={`Add ${e.name}`}>
+            <li key={e.path} className="cat-sub"><button type="button" className="cat-ds" onClick={() => { setNaming(e.path); setName(""); setLayers([]); setLayer(""); void api.fileLayers(e.path).then((r) => { setLayers(r.layers); if (r.layers.length === 1) setLayer(r.layers[0].name); }).catch(() => undefined); }} title={`Add ${e.name}`}>
               <FileText size={14} aria-hidden="true" /><span className="cat-name">{e.name}</span><span className="cat-meta">{size(e.size)}</span></button></li>
           ))}
         </ul>

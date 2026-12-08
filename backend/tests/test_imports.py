@@ -126,3 +126,31 @@ def test_browse_endpoint(person, tmp_path, monkeypatch):
     assert ed.get("/imports/browse", params={"path": "/etc"}).status_code == 404
     monkeypatch.setattr(settings, "browse_roots", "")
     assert ed.get("/imports/browse").status_code == 409
+
+
+def test_layers_of_a_multilayer_file_and_import_one(person, tmp_path, monkeypatch):
+    import geopandas as gpd
+    from shapely.geometry import Point, box
+    monkeypatch.setattr(settings, "browse_roots", str(tmp_path))
+    f = tmp_path / "multi.gpkg"
+    gpd.GeoDataFrame({"n": [1, 2]}, geometry=[Point(3, 6), Point(4, 7)], crs=4326).to_file(f, layer="pts", driver="GPKG")
+    gpd.GeoDataFrame({"n": [1]}, geometry=[box(3, 6, 4, 7)], crs=4326).to_file(f, layer="polys", driver="GPKG")
+    ed = person(role="owner", name="Ed")
+    ls = ed.get("/imports/layers", params={"path": str(f)}).json()["layers"]
+    assert {x["name"] for x in ls} == {"pts", "polys"}
+    pid = ed.post("/projects", json={"name": "P"}).json()["id"]
+    r = ed.post(f"/projects/{pid}/imports", json={"source": str(f), "name": "Polys", "layer": "polys"})
+    assert r.status_code == 200, r.text
+    for _ in range(50):
+        j = ed.get(f"/imports/{r.json()['id']}").json()
+        if j["status"] in ("done", "failed"):
+            break
+        time.sleep(0.2)
+    assert j["status"] == "done" and j["features"] == 1
+
+
+def test_gdb_folder_is_selectable(person, tmp_path, monkeypatch):
+    (tmp_path / "x.gdb").mkdir()
+    monkeypatch.setattr(settings, "browse_roots", str(tmp_path))
+    es = person(role="owner", name="Ed").get("/imports/browse", params={"path": str(tmp_path)}).json()["entries"]
+    assert es == [{"name": "x.gdb", "path": str((tmp_path / "x.gdb").resolve()), "kind": "file", "size": 0}]

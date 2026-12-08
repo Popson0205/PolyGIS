@@ -60,8 +60,9 @@ export const api = {
   // Large (gigabyte / national) datasets: ingested server-side from the ingest folder.
   importSources: () => req<{ dir: string; files: { name: string; size: number }[] }>("GET", "/imports/sources"),
   browseDisk: (path: string) => req<DiskListing>("GET", `/imports/browse?path=${encodeURIComponent(path)}`),
+  fileLayers: (path: string) => req<{ layers: { name: string; geometry_type: string; features: number }[] }>("GET", `/imports/layers?path=${encodeURIComponent(path)}`),
   projectImports: (projectId: string) => req<{ imports: ImportJob[] }>("GET", `/projects/${projectId}/imports`),
-  startImport: (projectId: string, b: { source: string; name: string; epsg?: number }) =>
+  startImport: (projectId: string, b: { source: string; name: string; epsg?: number; layer?: string }) =>
     req<ImportJob>("POST", `/projects/${projectId}/imports`, b),
   importStatus: (id: string) => req<ImportJob>("GET", `/imports/${id}`),
 
