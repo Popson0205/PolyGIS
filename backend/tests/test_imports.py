@@ -167,3 +167,23 @@ def test_browse_survives_unreadable_entry(person, tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "is_dir", flaky)
     r = person(role="owner", name="Ed").get("/imports/browse", params={"path": str(tmp_path)})
     assert r.status_code == 200 and "a.geojson" in {e["name"] for e in r.json()["entries"]}
+
+
+def test_stage_local_zip_and_shapefile(tmp_path, monkeypatch):
+    import zipfile
+    import geopandas as gpd
+    from shapely.geometry import Point
+    big = gpd.GeoDataFrame({"n": range(40000), "t": ["x" * 250] * 40000}, geometry=[Point(3, 6)] * 40000, crs=4326)
+    shp = tmp_path / "a.shp"; big.to_file(shp)
+    z = tmp_path / "a.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        for f in tmp_path.glob("a.*"):
+            if f.suffix != ".zip":
+                zf.write(f, f.name)
+    for src in (shp, z):
+        p, d = I._stage_local(src)
+        assert d is not None and p.exists() and not str(p).startswith(str(tmp_path))
+        assert len(list(gisdata.stream_batches(p))) == 40000
+        import shutil; shutil.rmtree(d)
+    small = tmp_path / "s.geojson"; _tiny(small)
+    assert I._stage_local(small) == (small, None)

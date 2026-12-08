@@ -210,13 +210,63 @@ async def _project_org(conn, project_id, user) -> None:
         raise Problem(404, "Project not found.", code="not_found")
 
 
+def _stage_local(path: Path):
+    """Copy a source onto the server's own fast disk in one sequential pass, and return (path to read, folder to delete).
+    Reading in scattered pieces straight from a mounted Windows drive (or out of a zip, which must decompress from the
+    start for every batch) is many times slower than a single copy then reading locally. Small files are read in place."""
+    import shutil
+    import tempfile
+    import zipfile
+    name = path.name.lower()
+    try:
+        if path.is_dir():
+            size = sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+        elif name.endswith((".shp", ".tab", ".mif")):          # count its companion files too
+            size = sum(f.stat().st_size for f in path.parent.iterdir() if f.is_file() and f.stem.lower() == path.stem.lower())
+        else:
+            size = path.stat().st_size
+        if size < 8 * 1024 * 1024:
+            return path, None
+        tmp = Path(tempfile.mkdtemp(prefix="polygis-stage-"))
+        if shutil.disk_usage(tmp).free < size * 4:           # not enough room: read in place instead
+            shutil.rmtree(tmp, ignore_errors=True)
+            return path, None
+        if path.is_dir():                                      # an Esri file geodatabase folder
+            dest = tmp / path.name
+            shutil.copytree(path, dest)
+            return dest, tmp
+        if name.endswith(".zip"):
+            with zipfile.ZipFile(path) as z:
+                z.extractall(tmp)
+            for ext in gisdata.IN_ZIP:
+                hit = next((f for f in sorted(tmp.rglob("*")) if f.is_file() and f.name.lower().endswith(ext)), None)
+                if hit:
+                    return hit, tmp
+            gdb = next((f for f in tmp.rglob("*.gdb") if f.is_dir()), None)
+            if gdb:
+                return gdb, tmp
+            shutil.rmtree(tmp, ignore_errors=True)
+            return path, None
+        stem = path.stem.lower()
+        for sib in path.parent.iterdir():                      # a Shapefile's .shx .dbf .prj .cpg sit beside it
+            if sib.is_file() and (sib == path or (sib.stem.lower() == stem and name.endswith((".shp", ".tab", ".mif")))):
+                shutil.copy2(sib, tmp / sib.name)
+        return tmp / path.name, tmp
+    except Exception:  # noqa: BLE001
+        log.exception("staging %s failed; reading in place", path)
+        return path, None
+
+
 # ---- the background worker (its own synchronous connection, run in a thread) -------------------
 def _ingest_sync(import_id, layer_id, path: str, srid: int, chunk: int, layer: str | None = None) -> None:
     tmp = f"ing_{import_id.hex}"
     conn = psycopg.connect(settings.database_url, autocommit=True, options=OPTIONS)
     count = 0
     t0 = time.perf_counter()
+    stage_dir = None
     try:
+        path_p, stage_dir = _stage_local(Path(path))
+        t_stage = time.perf_counter() - t0
         conn.execute("SET synchronous_commit = off")     # the layer is deleted if the import fails, so no need to fsync every step
         conn.execute("UPDATE imports SET status = 'running', updated_at = now() WHERE id = %s", (import_id,))
         conn.execute(f'CREATE UNLOGGED TABLE "{tmp}" (wkb text, props text)')
@@ -233,13 +283,13 @@ def _ingest_sync(import_id, layer_id, path: str, srid: int, chunk: int, layer: s
             buf.clear()
             conn.execute("UPDATE imports SET features = %s, updated_at = now() WHERE id = %s", (count, import_id))
 
-        for g, p in gisdata.stream_batches(Path(path), layer, batch=chunk):
+        for g, p in gisdata.stream_batches(path_p, layer, batch=chunk):
             buf.append((g, p))
             if len(buf) >= chunk:
                 flush()
         flush()
 
-        t_read = time.perf_counter() - t0
+        t_read = time.perf_counter() - t0 - t_stage
         # One bulk reprojection into the real features table (PostGIS does it in C).
         conn.execute(
             'INSERT INTO features (layer_id, geom, props) '
@@ -248,7 +298,7 @@ def _ingest_sync(import_id, layer_id, path: str, srid: int, chunk: int, layer: s
             (layer_id, srid))
         conn.execute(f'DROP TABLE IF EXISTS "{tmp}"')
         t_all = time.perf_counter() - t0
-        note = f"read {t_read:.1f}s, load {t_all - t_read:.1f}s"
+        note = f"copy {t_stage:.1f}s, read {t_read:.1f}s, load {t_all - t_stage - t_read:.1f}s"
         conn.execute("UPDATE imports SET status = 'done', features = %s, message = %s, updated_at = now() WHERE id = %s",
                      (count, note, import_id))
         log.info("large import %s done: %s features (%s)", import_id, count, note)
@@ -266,3 +316,6 @@ def _ingest_sync(import_id, layer_id, path: str, srid: int, chunk: int, layer: s
             pass
     finally:
         conn.close()
+        if stage_dir:
+            import shutil
+            shutil.rmtree(stage_dir, ignore_errors=True)
