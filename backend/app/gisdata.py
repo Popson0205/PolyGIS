@@ -78,6 +78,33 @@ def _field_type(dtype) -> str:
     return {"i": "integer", "u": "integer", "f": "number", "b": "boolean", "M": "date"}.get(k, "string")
 
 
+def _column(a, kind: str) -> list:
+    """A whole attribute column as plain JSON values, converted in bulk (the per-cell `_value` is ~5x slower on big files)."""
+    a = np.asarray(a)
+    k = a.dtype.kind
+    if k == "f":
+        ok = np.isfinite(a)
+        if kind == "integer":
+            whole = ok & (np.mod(np.where(ok, a, 0), 1) == 0)
+            out = np.where(whole, a, 0).astype(np.int64).astype(object)
+            out[~whole] = np.where(ok, a, 0).astype(object)[~whole]
+        else:
+            out = a.astype(object)
+        out[~ok] = None
+        return out.tolist()
+    if k in "iu":
+        return a.tolist()
+    if k == "b":
+        return a.tolist()
+    if k == "M":
+        out = np.datetime_as_string(a, unit="D").astype(object)
+        out[np.isnat(a)] = None
+        return out.tolist()
+    if k in "OUS":
+        return [(v if v != "" else None) if type(v) is str else _value(v, kind) for v in a.tolist()]
+    return [_value(v, kind) for v in a]
+
+
 def _value(v, kind: str):
     """A plain JSON value from what GDAL gave."""
     if v is None:
@@ -447,12 +474,12 @@ def stream_batches(path: Path, layer: str | None = None, batch: int = 50_000):
             break
         mf = meta.get("fields")
         names = [str(x) for x in (mf if mf is not None else [])]
+        vals = [_column(cols[j], types.get(names[j], "string")) for j in range(len(names))]
         for i in range(n):
             g = geoms[i]
             if g is None:
                 continue
-            props = {names[j]: _value(cols[j][i], types.get(names[j], "string")) for j in range(len(names))}
-            yield g, props
+            yield g, {names[j]: vals[j][i] for j in range(len(names))}
         skip += n
         if n < batch:
             break
