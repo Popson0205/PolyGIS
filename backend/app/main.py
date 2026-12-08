@@ -20,6 +20,8 @@ async def lifespan(app):
     from .rasters import warn_if_not_kept
     warn_if_not_kept()
     await pool.open()
+    import threading
+    threading.Thread(target=imports.backfill_stats, daemon=True, name="stats-backfill").start()
     from . import feedjob
     job = feedjob.start()
     yield

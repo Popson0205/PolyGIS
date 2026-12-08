@@ -298,6 +298,11 @@ def _ingest_sync(import_id, layer_id, path: str, srid: int, chunk: int, layer: s
             f'FROM "{tmp}"',
             (layer_id, srid))
         conn.execute(f'DROP TABLE IF EXISTS "{tmp}"')
+        # Count and extent once, here, so opening the project never has to scan millions of rows again.
+        conn.execute("UPDATE layers SET stats = (SELECT jsonb_build_object('count', count(*), "
+                     "'bbox', CASE WHEN ST_Extent(geom) IS NULL THEN NULL ELSE jsonb_build_array(ST_XMin(ST_Extent(geom)), "
+                     "ST_YMin(ST_Extent(geom)), ST_XMax(ST_Extent(geom)), ST_YMax(ST_Extent(geom))) END) "
+                     "FROM features WHERE layer_id = %s) WHERE id = %s", (layer_id, layer_id))
         t_all = time.perf_counter() - t0
         note = f"copy {t_stage:.1f}s, read {t_read:.1f}s, load {t_all - t_stage - t_read:.1f}s"
         conn.execute("UPDATE imports SET status = 'done', features = %s, message = %s, updated_at = now() WHERE id = %s",
@@ -320,3 +325,24 @@ def _ingest_sync(import_id, layer_id, path: str, srid: int, chunk: int, layer: s
         if stage_dir:
             import shutil
             shutil.rmtree(stage_dir, ignore_errors=True)
+
+
+def backfill_stats() -> None:
+    """Compute the stored count and extent for big layers loaded before stats existed (once, in the background)."""
+    try:
+        conn = psycopg.connect(settings.database_url, autocommit=True, options=OPTIONS)
+    except Exception:  # noqa: BLE001
+        return
+    try:
+        conn.execute("SET statement_timeout = 0")
+        ids = [r[0] for r in conn.execute("SELECT id FROM layers WHERE big AND stats IS NULL AND data_id IS NULL").fetchall()]
+        for lid in ids:
+            conn.execute("UPDATE layers SET stats = (SELECT jsonb_build_object('count', count(*), "
+                         "'bbox', CASE WHEN ST_Extent(geom) IS NULL THEN NULL ELSE jsonb_build_array(ST_XMin(ST_Extent(geom)), "
+                         "ST_YMin(ST_Extent(geom)), ST_XMax(ST_Extent(geom)), ST_YMax(ST_Extent(geom))) END) "
+                         "FROM features WHERE layer_id = %s) WHERE id = %s", (lid, lid))
+            log.info("stored stats for big layer %s", lid)
+    except Exception:  # noqa: BLE001
+        log.exception("stats backfill failed")
+    finally:
+        conn.close()

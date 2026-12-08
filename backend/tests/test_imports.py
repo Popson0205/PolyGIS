@@ -211,3 +211,36 @@ def test_ingest_connection_has_no_statement_timeout(person, tmp_path, monkeypatc
     monkeypatch.setattr(psycopg, "connect", real)
     src = (Path(I.__file__)).read_text()
     assert "SET statement_timeout = 0" in src and "statement_timeout=30000" in OPTIONS
+
+
+def test_big_layer_count_and_extent_are_stored_not_rescanned(person, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "ingest_dir", str(tmp_path)); _tiny(tmp_path / "n.geojson", n=3)
+    ed = person(role="owner", name="Ed")
+    pid = ed.post("/projects", json={"name": "Stats"}).json()["id"]
+    r = ed.post(f"/projects/{pid}/imports", json={"source": "n.geojson", "name": "n"})
+    for _ in range(50):
+        if ed.get(f"/imports/{r.json()['id']}").json()["status"] in ("done", "failed"):
+            break
+        time.sleep(0.2)
+    lay = ed.get(f"/projects/{pid}").json()["layers"][0]
+    assert lay["feature_count"] == 3 and lay["bbox"] and abs(lay["bbox"][0] - 3.4) < 1e-6
+    lay2 = ed.get(f"/projects/{pid}").json()["layers"][0]
+    assert lay2["feature_count"] == 3
+
+
+def test_backfill_fills_missing_stats(person, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "ingest_dir", str(tmp_path)); _tiny(tmp_path / "b.geojson", n=2)
+    ed = person(role="owner", name="Ed")
+    pid = ed.post("/projects", json={"name": "Backfill"}).json()["id"]
+    r = ed.post(f"/projects/{pid}/imports", json={"source": "b.geojson", "name": "b"})
+    for _ in range(50):
+        if ed.get(f"/imports/{r.json()['id']}").json()["status"] in ("done", "failed"):
+            break
+        time.sleep(0.2)
+    import psycopg
+    from app.db import OPTIONS
+    with psycopg.connect(settings.database_url, autocommit=True, options=OPTIONS) as c:
+        c.execute("UPDATE layers SET stats = NULL WHERE big")
+        I.backfill_stats()
+        n = c.execute("SELECT count(*) FROM layers WHERE big AND stats IS NULL").fetchone()[0]
+    assert n == 0

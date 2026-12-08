@@ -27,10 +27,13 @@ router = APIRouter(tags=["layers"])
 PALETTE = ["#2f6db5", "#e07b1f", "#2f8a3b", "#c0392b", "#7d4fb0", "#1f9aa0", "#b58a1b", "#d14f8f", "#55606e", "#6b8e23"]
 FIELD_NAME = re.compile(r"^[^\x00-\x1f\"\\]{1,64}$")
 
-LAYER_SQL = ("SELECT l.*, s.feature_count, CASE WHEN s.e IS NOT NULL THEN "
-             "  ARRAY[ST_XMin(s.e), ST_YMin(s.e), ST_XMax(s.e), ST_YMax(s.e)] END AS bbox FROM layers l "
+LAYER_SQL = ("SELECT l.*, "
+             "CASE WHEN src.big AND src.stats IS NOT NULL THEN (src.stats->>'count')::bigint ELSE s.feature_count END AS feature_count, "
+             "CASE WHEN src.big AND src.stats IS NOT NULL THEN ARRAY(SELECT jsonb_array_elements_text(src.stats->'bbox')::float8) "
+             "     WHEN s.e IS NOT NULL THEN ARRAY[ST_XMin(s.e), ST_YMin(s.e), ST_XMax(s.e), ST_YMax(s.e)] END AS bbox FROM layers l LEFT JOIN layers src ON src.id = coalesce(l.data_id, l.id) "
+             # a big layer whose numbers are already stored is not scanned again (the planner skips this subquery)
              "LEFT JOIN LATERAL (SELECT count(*) AS feature_count, ST_Extent(f.geom) AS e FROM features f "
-             "WHERE f.layer_id = coalesce(l.data_id, l.id)) s ON true ")
+             "WHERE f.layer_id = coalesce(l.data_id, l.id) AND NOT (src.big AND src.stats IS NOT NULL)) s ON true ")
 
 
 def default_style(kind: str, n: int) -> dict:
