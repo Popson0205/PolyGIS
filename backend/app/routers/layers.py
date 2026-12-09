@@ -540,17 +540,28 @@ async def tile(layer_id: UUID, z: int, x: int, y: int, v: str | None = None, use
                     headers={"Cache-Control": "private, max-age=86400" if v else "no-cache"})
 
 
+HUGE_LAYER = 2_000_000      # features: from here a layer is drawn only when zoomed in (see lib/tiles.ts)
+HUGE_MIN_ZOOM = 11
+TILE_CAP = 60_000           # most features one tile of such a layer may hold
+
+
 async def mvt(conn, layer_id, z: int, x: int, y: int) -> bytes:
     """One vector tile of a layer's features (the caller has checked who may see it)."""
     # Drop sub-pixel detail before building the tile: at low zoom a national polygon's full vertex
     # count is wasted work, so simplify to roughly the tile's own resolution (0 at the deepest zoom).
     tol = 40075016.686 / (2 ** z) / 4096.0
+    # A layer of millions of features cannot fill one country-scale tile; the map does not ask, and neither do we answer.
+    cur = await conn.execute("SELECT coalesce((stats->>'count')::bigint, 0) AS n FROM layers WHERE id = layer_data(%s)", (layer_id,))
+    n = (await cur.fetchone() or {"n": 0})["n"]
+    if n > HUGE_LAYER and z < HUGE_MIN_ZOOM:
+        return b""
+    cap = " LIMIT %s" if n > HUGE_LAYER else ""
     cur = await conn.execute(
         "WITH b AS (SELECT ST_TileEnvelope(%s, %s, %s) AS env) "
         "SELECT ST_AsMVT(t, 'features', 4096, 'geom', 'id') AS tile FROM ("
         "  SELECT f.id, ST_AsMVTGeom(ST_Simplify(ST_Transform(f.geom, 3857), %s), b.env, 4096, 64, true) AS geom, f.props "
-        "  FROM features f, b WHERE f.layer_id = layer_data(%s) AND f.geom && ST_Transform(b.env, 4326)) t WHERE t.geom IS NOT NULL",
-        (z, x, y, tol, layer_id))
+        "  FROM features f, b WHERE f.layer_id = layer_data(%s) AND f.geom && ST_Transform(b.env, 4326)" + cap + ") t WHERE t.geom IS NOT NULL",
+        (z, x, y, tol, layer_id, *([TILE_CAP] if cap else [])))
     return bytes((await cur.fetchone())["tile"] or b"")
 
 

@@ -267,3 +267,26 @@ def test_big_layer_table_pages_without_a_filter(person, tmp_path, monkeypatch):
     assert c["rows"] == []
     f = ed.post(f"/layers/{lid}/rows", json={"filters": [{"field": "name", "op": "=", "value": "E"}]}).json()
     assert f["total"] == 1 and "capped" not in f
+
+
+def test_huge_layer_tiles_wait_for_zoom_and_are_capped(person, tmp_path, monkeypatch):
+    import math
+    import mapbox_vector_tile as mvt_lib
+    from app.routers import layers as L
+    monkeypatch.setattr(settings, "ingest_dir", str(tmp_path)); _tiny(tmp_path / "h.geojson", n=5)
+    monkeypatch.setattr(L, "HUGE_LAYER", 3); monkeypatch.setattr(L, "HUGE_MIN_ZOOM", 8); monkeypatch.setattr(L, "TILE_CAP", 2)
+    ed = person(role="owner", name="Ed")
+    pid = ed.post("/projects", json={"name": "Huge"}).json()["id"]
+    r = ed.post(f"/projects/{pid}/imports", json={"source": "h.geojson", "name": "h"})
+    for _ in range(50):
+        if ed.get(f"/imports/{r.json()['id']}").json()["status"] in ("done", "failed"):
+            break
+        time.sleep(0.2)
+    lid = ed.get(f"/projects/{pid}").json()["layers"][0]["id"]
+    def tile(z):
+        n = 2 ** z; x = int((3.45 + 180) / 360 * n); lat = math.radians(6.55)
+        y = int((1 - math.asinh(math.tan(lat)) / math.pi) / 2 * n)
+        return ed.get(f"/layers/{lid}/tiles/{z}/{x}/{y}.pbf").content
+    assert tile(5) == b""                                              # too far out for a huge layer: nothing is built
+    feats = mvt_lib.decode(tile(12)).get("features", {}).get("features", [])
+    assert 0 < len(feats) <= 2                                         # capped

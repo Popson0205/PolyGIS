@@ -30,6 +30,7 @@ import BriefPane from "../components/AreaBrief";
 import { TrackingPane, useLiveTracking } from "../components/Tracking";
 import ProvidersPane from "../components/Providers";
 import Geodatabases from "../components/Geodatabases";
+import { minZoomFor } from "../lib/tiles";
 import type { OrgImagery, TrackAlert } from "../lib/types";
 import { NOTATIONS, NOTATION_NAMES, writeCoordinate, type Notation } from "../lib/milcoords";
 import { bearingText } from "../lib/geodesy";
@@ -325,10 +326,10 @@ export default function WorkspacePage({ me, onSignOut }: { me: Me; onSignOut: ()
       if (m.getSource(src(l)) && versions.current.get(l.id) !== l.version) for (const sid of [src(l), labelSrc(l)]) if (m.getSource(sid)) m.removeSource(sid);
       if (!m.getSource(src(l))) {
         if (l.geometry_type === "Raster") m.addSource(src(l), { type: "raster", tiles: [rasterTileUrl(l)], tileSize: 256, minzoom: 0, maxzoom: 22, bounds: l.bbox ?? undefined });
-        else m.addSource(src(l), { type: "vector", tiles: [tileUrl(l)], minzoom: 0, maxzoom: 16, promoteId: undefined });
+        else m.addSource(src(l), { type: "vector", tiles: [tileUrl(l)], minzoom: minZoomFor(l.feature_count), maxzoom: 16, promoteId: undefined });
         versions.current.set(l.id, l.version);
       }
-      if (l.geometry_type !== "Raster" && l.labels && !m.getSource(labelSrc(l))) m.addSource(labelSrc(l), { type: "vector", tiles: [tileUrl(l)], minzoom: 0, maxzoom: 16 });
+      if (l.geometry_type !== "Raster" && l.labels && !m.getSource(labelSrc(l))) m.addSource(labelSrc(l), { type: "vector", tiles: [tileUrl(l)], minzoom: minZoomFor(l.feature_count), maxzoom: 16 });
       if (!l.labels && m.getSource(labelSrc(l))) m.removeSource(labelSrc(l));
       for (const spec of mapLayers(l, s[l.id] ?? [], l.id === e && r != null ? [r] : [], !state.current.view3d.on)) m.addLayer(spec, before);
     }
