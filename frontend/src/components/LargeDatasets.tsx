@@ -68,7 +68,7 @@ export default function LargeDatasets({ projectId, onImported }: { projectId: st
   const start = async (source: string, fallback: string) => {
     const n = name.trim() || fallback;
     setNaming(null); setName(""); setEpsg(""); setLayers([]); setLayer("");
-    try { const e = parseInt(epsg, 10); await api.startImport(projectId, { source, name: n, ...(e > 0 ? { epsg: e } : {}), ...(layer ? { layer } : {}) }); toast(`Importing ${n}…`, "info"); await loadJobs(); }
+    try { const e = parseInt(epsg, 10); await api.startImport(projectId, { source, name: n, ...(e > 0 ? { epsg: e } : {}), ...(layer ? { layer } : {}) }); toast(`Importing ${n}…`, "info"); window.dispatchEvent(new Event("polygis:import-started")); await loadJobs(); }
     catch (e) { toast(e instanceof Error ? e.message : "Could not start the import.", "error"); }
   };
 

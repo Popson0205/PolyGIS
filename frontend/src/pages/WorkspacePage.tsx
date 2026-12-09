@@ -209,6 +209,31 @@ export default function WorkspacePage({ me, onSignOut }: { me: Me; onSignOut: ()
       setCrs(await loadCrs(p.display_epsg).catch(() => undefined));
     } catch (e) { setError(e); }
   }, [id]);
+
+  // A disk import runs on the server for minutes. Follow it from anywhere in the workspace (not only while the Library
+  // is open), and when it finishes show the layer and say so.
+  useEffect(() => {
+    let timer = 0; let stopped = false; const seen = new Map<string, string>();
+    const poll = async () => {
+      try {
+        const { imports } = await api.projectImports(id);
+        let busy = false; let finished = false;
+        for (const j of imports) {
+          const before = seen.get(j.id); seen.set(j.id, j.status);
+          if (j.status === "queued" || j.status === "running") busy = true;
+          if (before && before !== j.status && j.status === "done") { finished = true; toast(`${j.name} imported: ${j.features.toLocaleString()} features.`, "success"); }
+          if (before && before !== j.status && j.status === "failed") toast(`${j.name} could not be imported. ${j.message ?? ""}`.trim(), "error");
+        }
+        if (finished) void load();
+        if (busy && !stopped) timer = window.setTimeout(() => void poll(), 4000);
+      } catch { if (!stopped) timer = window.setTimeout(() => void poll(), 8000); }
+    };
+    const start = () => { window.clearTimeout(timer); void poll(); };
+    window.addEventListener("polygis:import-started", start);
+    start();                                   // pick up an import already running when the project opens
+    return () => { stopped = true; window.clearTimeout(timer); window.removeEventListener("polygis:import-started", start); };
+  }, [id, load, toast]);
+
   useEffect(() => { void load(); }, [load]);
   const providersLoaded = (list: OrgImagery[]) => {
     setProviderBasemaps(list.filter((p) => p.enabled && p.tiles).map((p) => ({ id: p.id, name: p.name, tiles: `${BASE}${p.tiles}`,
