@@ -28,6 +28,7 @@ export default function AttributeTable({ layer, selected, editing, resizer, onSe
   const [search, setSearch] = useState<{ field: string; text: string }>({ field: layer.fields.find((f) => f.type === "string")?.name ?? layer.fields[0]?.name ?? "", text: "" });
   const [rows, setRows] = useState<Row[]>([]);
   const [total, setTotal] = useState<number | null>(null);
+  const [fullTotal, setFullTotal] = useState<number | null>(null);   // a large dataset shows only its first rows until filtered
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [cell, setCell] = useState<{ id: number; field: string; value: string } | null>(null);
@@ -49,7 +50,7 @@ export default function AttributeTable({ layer, selected, editing, resizer, onSe
     try {
       const offset = fresh ? 0 : rowsRef.current.length;
       const d = await api.rows(layer.id, { filters: filters(), sort: sort.field, desc: sort.desc, offset, limit: PAGE, ids: onlySel ? selected : null });
-      setTotal(d.total);
+      setTotal(d.total); setFullTotal(d.capped ? d.full_total ?? null : null);
       setRows((prev) => (fresh ? d.rows : [...prev, ...d.rows]));
       setError(null);
     } catch (e) { setError(e); }
@@ -81,7 +82,7 @@ export default function AttributeTable({ layer, selected, editing, resizer, onSe
 
   const reload = () => { onEdited(); void fetchPage(true); };
   const sel = new Set(selected);
-  const count = total != null ? `${total.toLocaleString("en-GB")} ${onlySel ? "selected" : "features"}` : "…";
+  const count = total != null ? (fullTotal ? `First ${total.toLocaleString("en-GB")} of ${fullTotal.toLocaleString("en-GB")} features · filter to find the rest` : `${total.toLocaleString("en-GB")} ${onlySel ? "selected" : "features"}`) : "…";
 
   return (
     <section className="ws-table" aria-label={`${layer.name}: attribute table`}>

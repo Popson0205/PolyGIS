@@ -605,12 +605,20 @@ class RowsIn(BaseModel):
     ids: list[int] | None = Field(None, max_length=10000, description="Only these features (the selection)")
 
 
+BIG_BROWSE = 50_000        # rows of a large dataset that the table pages through without a filter
+
+
 @router.post("/layers/{layer_id}/rows", summary="The attribute table: a page of features, filtered and sorted")
 async def rows(layer_id: UUID, body: RowsIn, user=Depends(need()), conn=Depends(get_conn)):
     layer = await layer_of(conn, layer_id, user)
     if layer.get("big") and not body.filters and body.ids is None:
-        raise Problem(409, "This is a large dataset. Add a filter or select features on the map before opening the attribute table.",
-                      code="big_layer_filter")
+        # A national dataset: show the first rows at once, in file order, and page through the first BIG_BROWSE of them.
+        # Sorting or counting millions of rows is what needs a filter.
+        full = int(layer.get("feature_count") or 0)
+        shown = min(full, BIG_BROWSE)
+        cur = await conn.execute("SELECT id, props FROM features WHERE layer_id = layer_data(%s) ORDER BY id OFFSET %s LIMIT %s",
+                                 (layer_id, min(body.offset, BIG_BROWSE), max(0, min(body.limit, shown - body.offset))))
+        return {"total": shown, "rows": await cur.fetchall(), "full_total": full, "capped": full > shown}
     where, vals = where_of(layer, body.filters)
     if body.ids is not None:
         where += " AND id = ANY(%s)"; vals.append(body.ids)

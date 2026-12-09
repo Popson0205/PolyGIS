@@ -145,7 +145,7 @@ export const api = {
   order: (projectId: string, ids: string[]) => req<Layer[]>("PUT", `/projects/${projectId}/layer-order`, { layer_ids: ids }),
   fieldOp: (id: string, b: { op: "add" | "rename" | "delete"; name: string; to?: string; type?: FieldType }) => req<Layer>("POST", `/layers/${id}/fields`, b),
   rows: (id: string, b: { filters?: Filter[]; sort?: string | null; desc?: boolean; offset?: number; limit?: number; ids?: number[] | null }) =>
-    req<{ total: number; rows: Row[] }>("POST", `/layers/${id}/rows`, b),
+    req<{ total: number; rows: Row[]; full_total?: number; capped?: boolean }>("POST", `/layers/${id}/rows`, b),
   stats: (id: string, field: string, classes = 5) => req<Stats>("GET", `/layers/${id}/stats?field=${encodeURIComponent(field)}&classes=${classes}`),
   select: (id: string, b: { filters?: Filter[]; geometry?: GeoJSON.Geometry; relation?: string; distance_m?: number; other_layer_id?: string; other_ids?: number[] | null }) =>
     req<Selection>("POST", `/layers/${id}/select`, b),

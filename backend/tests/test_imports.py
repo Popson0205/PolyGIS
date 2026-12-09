@@ -80,7 +80,8 @@ def test_ingest_small_file_end_to_end(person, tmp_path, monkeypatch):
     assert admin.get(f"/layers/{lid}/tiles/0/0/0.pbf").status_code == 200
 
     # table is guarded without a filter, allowed with one
-    assert admin.post(f"/layers/{lid}/rows", json={"filters": []}).status_code == 409
+    first = admin.post(f"/layers/{lid}/rows", json={"filters": []})     # no filter: the first rows, not an error
+    assert first.status_code == 200 and len(first.json()["rows"]) == 3
     got = admin.post(f"/layers/{lid}/rows", json={"filters": [{"field": "name", "op": "=", "value": "A"}]})
     assert got.status_code == 200 and got.json()["total"] == 1
     fid = got.json()["rows"][0]["id"]
@@ -244,3 +245,25 @@ def test_backfill_fills_missing_stats(person, tmp_path, monkeypatch):
         I.backfill_stats()
         n = c.execute("SELECT count(*) FROM layers WHERE big AND stats IS NULL").fetchone()[0]
     assert n == 0
+
+
+def test_big_layer_table_pages_without_a_filter(person, tmp_path, monkeypatch):
+    from app.routers import layers as L
+    monkeypatch.setattr(settings, "ingest_dir", str(tmp_path)); _tiny(tmp_path / "t.geojson", n=5)
+    monkeypatch.setattr(L, "BIG_BROWSE", 3)
+    ed = person(role="owner", name="Ed")
+    pid = ed.post("/projects", json={"name": "Table"}).json()["id"]
+    r = ed.post(f"/projects/{pid}/imports", json={"source": "t.geojson", "name": "t"})
+    for _ in range(50):
+        if ed.get(f"/imports/{r.json()['id']}").json()["status"] in ("done", "failed"):
+            break
+        time.sleep(0.2)
+    lid = ed.get(f"/projects/{pid}").json()["layers"][0]["id"]
+    a = ed.post(f"/layers/{lid}/rows", json={"limit": 2}).json()
+    assert a["total"] == 3 and a["full_total"] == 5 and a["capped"] and len(a["rows"]) == 2
+    b = ed.post(f"/layers/{lid}/rows", json={"limit": 2, "offset": 2, "sort": "name"}).json()   # sort is ignored, not an error
+    assert len(b["rows"]) == 1
+    c = ed.post(f"/layers/{lid}/rows", json={"limit": 5, "offset": 3}).json()
+    assert c["rows"] == []
+    f = ed.post(f"/layers/{lid}/rows", json={"filters": [{"field": "name", "op": "=", "value": "E"}]}).json()
+    assert f["total"] == 1 and "capped" not in f
