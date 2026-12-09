@@ -24,7 +24,7 @@ from ..audit import audit
 from ..db import get_conn
 from ..errors import Problem
 from ..identity import current_user, need
-from .layers import LAYER_SQL, _shape, export_file, mvt
+from .layers import LAYER_SQL, _shape, export_file, mvt, with_stats
 from .projects import _view_ok, project_of
 
 router = APIRouter(tags=["share links"])
@@ -155,6 +155,7 @@ async def _layer(conn, s: dict, layer_id: UUID) -> dict:
     r = await cur.fetchone()
     if not r:
         raise Problem(404, "Layer not found.", code="not_found")
+    await with_stats(conn, [r])
     return _shape(r)
 
 
@@ -163,7 +164,7 @@ async def open_share(token: str, request: Request, response: Response, conn=Depe
     s = await _open(conn, token, request, response)
     cur = await conn.execute(LAYER_SQL + "WHERE l.project_id = %s AND l.id = ANY(%s) ORDER BY l.position, l.created_at", (s["project_id"], s["layer_ids"]))
     layers = []
-    for r in await cur.fetchall():
+    for r in await with_stats(conn, await cur.fetchall()):
         r = _shape(r)
         if r.get("raster"):
             r["raster"] = {k: v for k, v in r["raster"].items() if k != "key"}     # where the file is kept is not the viewer's business

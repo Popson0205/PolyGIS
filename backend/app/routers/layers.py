@@ -27,13 +27,33 @@ router = APIRouter(tags=["layers"])
 PALETTE = ["#2f6db5", "#e07b1f", "#2f8a3b", "#c0392b", "#7d4fb0", "#1f9aa0", "#b58a1b", "#d14f8f", "#55606e", "#6b8e23"]
 FIELD_NAME = re.compile(r"^[^\x00-\x1f\"\\]{1,64}$")
 
-LAYER_SQL = ("SELECT l.*, "
-             "CASE WHEN src.big AND src.stats IS NOT NULL THEN (src.stats->>'count')::bigint ELSE s.feature_count END AS feature_count, "
-             "CASE WHEN src.big AND src.stats IS NOT NULL THEN ARRAY(SELECT jsonb_array_elements_text(src.stats->'bbox')::float8) "
-             "     WHEN s.e IS NOT NULL THEN ARRAY[ST_XMin(s.e), ST_YMin(s.e), ST_XMax(s.e), ST_YMax(s.e)] END AS bbox FROM layers l LEFT JOIN layers src ON src.id = coalesce(l.data_id, l.id) "
-             # a big layer whose numbers are already stored is not scanned again (the planner skips this subquery)
-             "LEFT JOIN LATERAL (SELECT count(*) AS feature_count, ST_Extent(f.geom) AS e FROM features f "
-             "WHERE f.layer_id = coalesce(l.data_id, l.id) AND NOT (src.big AND src.stats IS NOT NULL)) s ON true ")
+# The layer row plus the data layer it draws (a copy in another map shares its source's features). Counts and extents
+# are added by with_stats(): a stored value for big layers, otherwise one small indexed query per layer. They are NOT a
+# join here: the planner cannot know how few rows a small layer has when its id comes from a join, so it scanned the whole
+# features table (tens of seconds once millions of rows share it).
+LAYER_SQL = ("SELECT l.*, src.big AS src_big, src.stats AS src_stats FROM layers l "
+             "LEFT JOIN layers src ON src.id = coalesce(l.data_id, l.id) ")
+
+
+async def with_stats(conn, rows: list[dict]) -> list[dict]:
+    seen: dict = {}
+    for r in rows:
+        big, st = r.pop("src_big", False), r.pop("src_stats", None)
+        if big and st:
+            r["feature_count"] = int(st.get("count") or 0)
+            r["bbox"] = st.get("bbox")
+            continue
+        key = r.get("data_id") or r["id"]
+        if key not in seen:
+            cur = await conn.execute("SELECT count(*) AS n, ST_Extent(geom) AS e FROM features WHERE layer_id = %s", (key,))
+            f = await cur.fetchone()
+            e = f["e"]
+            seen[key] = (f["n"], None)
+            if e is not None:
+                cur = await conn.execute("SELECT ARRAY[ST_XMin(%s::box2d), ST_YMin(%s::box2d), ST_XMax(%s::box2d), ST_YMax(%s::box2d)] AS b", (e, e, e, e))
+                seen[key] = (f["n"], (await cur.fetchone())["b"])
+        r["feature_count"], r["bbox"] = seen[key]
+    return rows
 
 
 def default_style(kind: str, n: int) -> dict:
@@ -44,7 +64,7 @@ def default_style(kind: str, n: int) -> dict:
 
 async def layers_of(conn, project_id) -> list[dict]:
     cur = await conn.execute(LAYER_SQL + "WHERE l.project_id = %s ORDER BY l.position, l.created_at", (project_id,))
-    return [_shape(r) for r in await cur.fetchall()]
+    return [_shape(r) for r in await with_stats(conn, await cur.fetchall())]
 
 
 def _shape(r: dict) -> dict:
@@ -63,6 +83,7 @@ async def layer_of(conn, layer_id, user, lock: bool = False) -> dict:
     r = await cur.fetchone()
     if not r:
         raise Problem(404, "Layer not found.", code="not_found")
+    await with_stats(conn, [r])
     if lock:
         await conn.execute("SELECT 1 FROM layers WHERE id = %s FOR UPDATE", (layer_id,))
     return _shape(r)
