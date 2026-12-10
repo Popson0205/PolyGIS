@@ -44,6 +44,11 @@ function freePort() {
   });
 }
 
+// Starts uvicorn on a SelectorEventLoop on Windows: psycopg's async pool cannot run on the default ProactorEventLoop.
+const SERVE = "import asyncio,sys,uvicorn;" +
+  "c=uvicorn.Config('app.main:app',host='127.0.0.1',port=int(sys.argv[1]),access_log=False);" +
+  "asyncio.run(uvicorn.Server(c).serve(),loop_factory=asyncio.SelectorEventLoop if sys.platform=='win32' else None)";
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function run(cmd, args, opts = {}) {
@@ -145,7 +150,7 @@ async function start({ dataDir, runtimeDir, leasePublicKey, log = () => {}, env 
     }
     const apiLog = fs.createWriteStream(path.join(dataDir, "server.log"), { flags: "a" });
     log("starting PolyGIS…");
-    api = spawn(l.python, ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", String(port), "--no-access-log"],
+    api = spawn(l.python, ["-c", SERVE, String(port)],
       { cwd: l.backend, env: apiEnv, windowsHide: true });
     api.stdout.pipe(apiLog); api.stderr.pipe(apiLog);
     let exited = null; api.once("exit", (code) => { exited = code; });
