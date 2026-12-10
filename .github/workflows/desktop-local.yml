@@ -96,11 +96,13 @@ jobs:
           POLYGIS_E2E_RUNTIME: ${{ github.workspace }}/desktop/runtime-bundle/runtime
         run: node --test test/runtime.test.js
 
-      - name: Show database logs if the check failed
+      - name: Show server and database logs if the check failed
         if: failure()
         shell: bash
         run: |
-          find "$RUNNER_TEMP" "$HOME/AppData" -maxdepth 6 \( -name "*.log" -o -name "postgresql-*.log" \) -newermt "-30 minutes" 2>/dev/null | head -10 | while read f; do echo "=== $f"; tail -40 "$f"; done || true
+          for f in "$TEMP"/pg-e2e-*/server.log "$TEMP"/pg-e2e-*/postgres.log "$TEMP"/pg-e2e-*/*/postgres.log; do
+            [ -f "$f" ] && { echo "=== $f"; tail -60 "$f"; }
+          done || true
 
       - name: Slim the runtime
         shell: bash
