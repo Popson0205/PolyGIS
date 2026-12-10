@@ -61,16 +61,20 @@ jobs:
           dl "$PG_URL" "$RUNNER_TEMP/pg.zip"
           7z x -y -o"$RUNNER_TEMP/pg" "$RUNNER_TEMP/pg.zip" > /dev/null
           mkdir -p "$R/Library"
-          for d in bin lib share; do cp -r "$RUNNER_TEMP/pg/pgsql/$d" "$R/Library/"; done
+          # -n: never overwrite files conda already put in Library (its OpenSSL/zlib must stay, or Python's _ssl breaks)
+          for d in bin lib share; do mkdir -p "$R/Library/$d"; cp -rn "$RUNNER_TEMP/pg/pgsql/$d/." "$R/Library/$d/" || true; done
 
           dl "$POSTGIS_URL" "$RUNNER_TEMP/postgis.zip"
           7z x -y -o"$RUNNER_TEMP/postgis" "$RUNNER_TEMP/postgis.zip" > /dev/null
           B=$(ls -d "$RUNNER_TEMP"/postgis/postgis-bundle-*/ | head -1)
-          for d in bin lib share; do cp -r "$B$d"/. "$R/Library/$d/"; done
+          for d in bin lib share; do mkdir -p "$R/Library/$d"; cp -rn "$B$d"/. "$R/Library/$d/" || true; done
 
           test -f "$R/Library/bin/initdb.exe"
           test -f "$R/Library/share/extension/postgis.control"
           test -f "$R/Library/lib/postgis-3.dll"
+
+          # Python must still work with the overlay in place
+          PATH="$PWD/$R:$PWD/$R/Library/bin:$PATH" "$R/python.exe" -c "import ssl, sqlite3; print('OpenSSL', ssl.OPENSSL_VERSION)"
 
       - name: Add the PolyGIS server and web app
         shell: bash
