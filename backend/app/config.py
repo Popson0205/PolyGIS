@@ -70,6 +70,15 @@ class Settings(BaseSettings):
     earth_workers: int = 12                    # files read at once (the work waits on the network, not the processor)
     earth_jobs: int = 2                        # runs at once on the server (others wait their turn)
 
+    # Desktop, offline-capable: the app runs its own local server and trusts a signed lease (app/lease.py) instead of
+    # asking GeoEstate ID on every request. LEASE_PRIVATE_KEY lives only on the hosted server (it issues leases);
+    # LEASE_PUBLIC_KEY (comma-separated for key changes) is what the desktop app checks them with.
+    local_mode: bool = False
+    lease_file: str = ""                        # where the desktop app keeps its lease
+    lease_private_key: str = ""
+    lease_public_key: str = ""
+    lease_days: float = 14
+
     log_level: str = "INFO"
 
     @model_validator(mode="after")
@@ -82,6 +91,8 @@ class Settings(BaseSettings):
         self.id_client = self.id_client.strip() or "gis"
         if not self.db_schema.isidentifier() or self.db_schema.lower() == "public":
             raise ValueError("DB_SCHEMA must be a plain name other than public, e.g. gis")
+        if self.local_mode:
+            self.background_feeds = False                       # no aircraft/ship/Geohub polling on a laptop
         if self.cookie_secure is None:
             self.cookie_secure = self.app_url.startswith("https://")
         return self

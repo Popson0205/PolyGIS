@@ -15,7 +15,7 @@ import time
 
 from fastapi import Depends, Request, Response
 
-from . import licensing
+from . import lease, licensing
 from .config import settings
 from .errors import Problem
 from .geoestate_id import GeoEstateID, GeoEstateIDError
@@ -101,7 +101,37 @@ def person(claims: dict) -> dict:
             "can_write": status in ("demo", "active", "grace"), "claims": claims}
 
 
+_lease_cache: dict = {"mtime": None, "claims": None, "path": None}
+
+
+def local_claims() -> dict:
+    """Claims from the desktop app's lease file (local mode): nothing leaves the machine, so this works offline."""
+    from pathlib import Path
+    f = Path(settings.lease_file) if settings.lease_file else None
+    if not f or not f.is_file():
+        raise Problem(401, "Sign in to continue.", code="unauthenticated")
+    keys = [k.strip() for k in settings.lease_public_key.split(",") if k.strip()]
+    mtime = f.stat().st_mtime
+    if _lease_cache["path"] == str(f) and _lease_cache["mtime"] == mtime and _lease_cache["claims"] \
+            and time.time() < _lease_cache["claims"]["_lease_exp"]:
+        return _lease_cache["claims"]
+    try:
+        claims = lease.verify(f.read_text("utf-8"), keys)
+    except lease.LeaseError as e:
+        raise Problem(401, str(e), code="lease_expired" if e.code == "lease_expired" else "unauthenticated") from None
+    _lease_cache.update(mtime=mtime, claims=claims, path=str(f))
+    return claims
+
+
 async def current_user(request: Request, response: Response) -> dict:
+    if settings.local_mode:
+        claims = local_claims()
+        request.state.at = ""
+        u = person(claims)
+        if u["licence"] == "suspended":
+            raise Problem(403, f"{u['org_name']}'s PolyGIS access is suspended. Contact GeoEstate NIG Limited to restore it.",
+                          code="licence_suspended")
+        return u
     at, rt = request.cookies.get(AT), request.cookies.get(RT)
     g = client()
     claims = None

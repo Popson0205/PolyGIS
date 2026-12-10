@@ -2,14 +2,18 @@
   "name": "polygis-desktop",
   "version": "1.0.0",
   "private": true,
-  "description": "PolyGIS — GeoEstate web GIS as a desktop app",
+  "description": "PolyGIS \u2014 GeoEstate web GIS as a desktop app",
   "author": "GeoEstate",
-  "repository": { "type": "git", "url": "https://github.com/Popson0205/PolyGIS.git" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Popson0205/PolyGIS.git"
+  },
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win --config electron-builder.config.js --publish never",
-    "dist:dir": "electron-builder --win --dir --config electron-builder.config.js"
+    "dist:dir": "electron-builder --win --dir --config electron-builder.config.js",
+    "test": "node --test test/runtime.test.js"
   },
   "devDependencies": {
     "electron": "^33.2.0",

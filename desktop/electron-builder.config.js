@@ -83,12 +83,20 @@ function windowsSigning() {
   return {};
 }
 
+// "Local" build: the installer also carries the database and server (desktop/runtime-bundle/runtime, prepared by the
+// "Desktop (local, offline-capable)" workflow), so PolyGIS runs on the person's computer and needs the internet only
+// to sign in. Without that folder this is the plain app that opens the hosted site.
+const RUNTIME = path.join(__dirname, "runtime-bundle", "runtime");
+const LOCAL_BUILD = fs.existsSync(path.join(RUNTIME, "app"));
+if (LOCAL_BUILD) console.log("[build] carrying the local runtime:", RUNTIME);
+
 module.exports = {
   appId: "com.geoestate.polygis",
   productName: "PolyGIS",
   copyright: "© 2026 GeoEstate",
   protocols: [{ name: "PolyGIS sign-in", schemes: ["polygis"] }],
-  files: ["main.js", "preload.js", "assets/**"],
+  files: ["main.js", "preload.js", "runtime.js", "lease-public-key.txt", "assets/**"],
+  ...(LOCAL_BUILD ? { extraResources: [{ from: RUNTIME, to: "runtime" }], artifactName: "PolyGIS-Local-Setup-${version}.${ext}" } : {}),
   directories: { output: "release", buildResources: "assets" },
   fileAssociations: [
     { ext: "polygis", name: "PolyGIS Project", description: "PolyGIS project file", icon: "assets/icon.ico", role: "Editor" },
@@ -105,5 +113,7 @@ module.exports = {
     createDesktopShortcut: true,
     createStartMenuShortcut: true,
     shortcutName: "PolyGIS",
+    ...(LOCAL_BUILD ? { differentialPackage: false } : {}),
   },
+  compression: LOCAL_BUILD ? "maximum" : "normal",
 };

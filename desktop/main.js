@@ -8,6 +8,7 @@ const crypto = require("crypto");
 
 // Where the hosted app lives. Override order: POLYGIS_URL env → <userData>/config.json {"url": "..."} → default.
 const DEFAULT_URL = "https://polygis.geoestate.com.ng";
+const HOSTED_URL = (process.env.POLYGIS_HOSTED_URL || DEFAULT_URL).replace(/\/$/, "");   // where people sign in, and the old all-online mode
 function appUrl() {
   if (process.env.POLYGIS_URL) return process.env.POLYGIS_URL.replace(/\/$/, "");
   try {
@@ -16,8 +17,22 @@ function appUrl() {
   } catch { /* no config yet */ }
   return DEFAULT_URL;
 }
-const APP_URL = appUrl();
-const APP_ORIGIN = (() => { try { return new URL(APP_URL).origin; } catch { return null; } })();
+let APP_URL = appUrl();          // the app window's address: the hosted site, or the bundled local server once it is up
+let APP_ORIGIN = (() => { try { return new URL(APP_URL).origin; } catch { return null; } })();
+function setAppUrl(u) { APP_URL = u; APP_ORIGIN = new URL(u).origin; }
+
+// ---- Local mode: the installer carries its own database and server (see runtime.js), so nothing needs the internet
+// except signing in. It is on when the runtime folder is there (installed build) or POLYGIS_LOCAL=1 (development), and
+// off with POLYGIS_LOCAL=0, which gives the plain hosted app.
+const runtime = require("./runtime");
+const RUNTIME_DIR = process.env.POLYGIS_RUNTIME_DIR || path.join(process.resourcesPath || __dirname, "runtime");
+const LOCAL = process.env.POLYGIS_LOCAL === "1" || (process.env.POLYGIS_LOCAL !== "0" && fs.existsSync(path.join(RUNTIME_DIR, "app")));
+function leasePublicKey() {
+  if (process.env.POLYGIS_LEASE_PUBLIC_KEY) return process.env.POLYGIS_LEASE_PUBLIC_KEY.trim();
+  try { return fs.readFileSync(path.join(__dirname, "lease-public-key.txt"), "utf8").trim(); } catch { return ""; }
+}
+let local = null;                // { url, stop() } while the bundled server runs
+const dataDir = () => process.env.POLYGIS_DATA_DIR || path.join(app.getPath("userData"), "local");
 
 let win = null;
 let pendingFile = null;   // a .polygis chosen before the window/renderer was ready
@@ -49,7 +64,7 @@ function startBrowserSignIn(pathname, next) {
   const challenge = crypto.createHash("sha256").update(v).digest("base64url");
   const nxt = next && next.startsWith("/") && !next.startsWith("//") ? next : "/";
   signIn = { v, next: nxt, at: Date.now() };
-  const u = new URL(APP_URL + pathname);
+  const u = new URL(HOSTED_URL + pathname);
   u.searchParams.set("desktop", challenge);
   u.searchParams.set("next", nxt);
   shell.openExternal(u.toString());
@@ -69,18 +84,39 @@ async function handleDeepLink(link) {
   const { v, next } = signIn;
   signIn = null;
   try {
-    const r = await win.webContents.session.fetch(APP_URL + "/api/auth/desktop", {
-      method: "POST", credentials: "include", headers: { "content-type": "application/json", "x-geoestate": "1" }, body: JSON.stringify({ h, v }),
-    });
-    if (!r.ok) throw new Error("The server answered " + r.status);
-    const body = await r.json();
-    const to = typeof body.next === "string" && body.next.startsWith("/") && !body.next.startsWith("//") ? body.next : next;
+    let to = next;
+    if (LOCAL) {
+      await fetchLease(h, v);                                  // sign in at the hosted site, keep a signed lease here
+    } else {
+      const r = await win.webContents.session.fetch(APP_URL + "/api/auth/desktop", {
+        method: "POST", credentials: "include", headers: { "content-type": "application/json", "x-geoestate": "1" }, body: JSON.stringify({ h, v }),
+      });
+      if (!r.ok) throw new Error("The server answered " + r.status);
+      const body = await r.json();
+      if (typeof body.next === "string" && body.next.startsWith("/") && !body.next.startsWith("//")) to = body.next;
+    }
     if (win.isMinimized()) win.restore();
     win.show(); win.focus();
     win.loadURL(APP_URL + to);
   } catch (e) {
     dialog.showErrorBox("Sign-in", `Could not finish signing in. Try again.\n${e.message}`);
   }
+}
+
+/** Local mode: trade the one-time code for a hosted session, then for a signed lease, and keep the lease on disk. */
+async function fetchLease(h, v) {
+  const json = { "content-type": "application/json", "x-geoestate": "1" };
+  const a = await fetch(HOSTED_URL + "/api/auth/desktop", { method: "POST", headers: json, body: JSON.stringify({ h, v }) });
+  if (!a.ok) throw new Error("GeoEstate answered " + a.status + " (the sign-in link may have expired)");
+  const cookie = (a.headers.getSetCookie ? a.headers.getSetCookie() : []).map((c) => c.split(";")[0]).join("; ");
+  const b = await fetch(HOSTED_URL + "/api/auth/lease", { method: "POST", headers: { ...json, cookie } });
+  if (b.status === 404) throw new Error("Offline use is not switched on at the GeoEstate server yet.");
+  if (!b.ok) throw new Error("GeoEstate answered " + b.status + " when asked for an offline sign-in");
+  const { lease } = await b.json();
+  fs.mkdirSync(dataDir(), { recursive: true });
+  const f = path.join(dataDir(), "lease.json");
+  fs.writeFileSync(f + ".tmp", lease, { mode: 0o600 });
+  fs.renameSync(f + ".tmp", f);                                // the server watches this file, so never half-written
 }
 
 function createWindow() {
@@ -93,7 +129,17 @@ function createWindow() {
   });
 
   win.once("ready-to-show", () => win.show());
-  win.loadURL(APP_URL);
+  if (LOCAL && !local) {
+    win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(
+      "<body style='margin:0;display:grid;place-items:center;height:100vh;background:#0a1830;color:#dfe8f5;font:16px system-ui'>" +
+      "<div style='text-align:center'><div style='font-size:28px;font-weight:600'>PolyGIS</div><p id=m>Starting…</p></div></body>"));
+    runtime.start({ dataDir: dataDir(), runtimeDir: RUNTIME_DIR, leasePublicKey: leasePublicKey(),
+      log: (m) => { if (win) win.webContents.executeJavaScript(`document.getElementById("m")&&(document.getElementById("m").textContent=${JSON.stringify(m)})`).catch(() => {}); } })
+      .then((r) => { local = r; setAppUrl(r.url); if (win) win.loadURL(APP_URL); })
+      .catch((e) => { dialog.showErrorBox("PolyGIS could not start", `${e.message}\n\nLogs: ${dataDir()}`); app.quit(); });
+  } else {
+    win.loadURL(APP_URL);
+  }
 
   // When the hosted page has loaded, flush any file that was waiting.
   win.webContents.on("did-finish-load", () => {
@@ -141,9 +187,9 @@ function buildMenu() {
         { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" },
       ] },
     { label: "Help", submenu: [
-        { label: "PolyGIS on the web", click: () => shell.openExternal(APP_URL) },
+        { label: "PolyGIS on the web", click: () => shell.openExternal(HOSTED_URL) },
         { label: "About PolyGIS", click: () => dialog.showMessageBox(win, { type: "info", title: "About PolyGIS",
-            message: `PolyGIS ${app.getVersion()}`, detail: `GeoEstate · Web GIS as desktop software\nConnected to: ${APP_URL}` }) },
+            message: `PolyGIS ${app.getVersion()}`, detail: `GeoEstate · Web GIS as desktop software\n${LOCAL ? "Running on this computer" : "Connected to: " + APP_URL}` }) },
       ] },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
@@ -171,7 +217,8 @@ if (!app.requestSingleInstanceLock()) {
     app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });
   app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
+  app.on("will-quit", () => { if (local) { try { local.stop(); } catch { /* already down */ } local = null; } });
 }
 
 // The renderer asks for the connected URL (for a small "connected to" note) and confirms the bridge is present.
-ipcMain.handle("polygis:info", () => ({ version: app.getVersion(), url: APP_URL, platform: process.platform }));
+ipcMain.handle("polygis:info", () => ({ version: app.getVersion(), url: APP_URL, platform: process.platform, local: LOCAL }));

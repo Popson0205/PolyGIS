@@ -1,0 +1,116 @@
+name: Desktop local (offline-capable Windows installer)
+
+# Builds PolyGIS Local: the Windows installer that carries its own PostgreSQL/PostGIS and server, so PolyGIS runs on the
+# person's computer and needs the internet only to sign in. Large (about a gigabyte), so it runs by hand (Actions >
+# this workflow > Run workflow) and on a "desktop-local-v1.0.0" tag, not on every push.
+#
+# It checks itself on the Windows runner before packaging: the runtime's end-to-end test starts the bundled database and
+# server and signs in with a signed lease. If that fails, no installer is produced.
+#
+# One-off setup (see docs/OFFLINE.md): the hosted server needs LEASE_PRIVATE_KEY; this repository needs the matching
+# public key as the Actions variable POLYGIS_LEASE_PUBLIC_KEY (Settings > Secrets and variables > Actions > Variables).
+on:
+  workflow_dispatch:
+  push:
+    tags: ["desktop-local-v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows-local:
+    name: Build PolyGIS Local (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with: { node-version: "20", cache: npm, cache-dependency-path: "frontend/package-lock.json" }
+
+      - name: Build the web app
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      # One conda-forge environment holds Python, PostgreSQL and PostGIS with matching GDAL/PROJ/GEOS libraries.
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          channels: conda-forge
+          channel-priority: strict
+          auto-activate-base: false
+
+      - name: Create the runtime (Python + PostgreSQL + PostGIS)
+        shell: bash -el {0}
+        run: |
+          mkdir -p desktop/runtime-bundle
+          conda create -y -p desktop/runtime-bundle/runtime --override-channels -c conda-forge python=3.12 "postgresql=16" postgis
+          desktop/runtime-bundle/runtime/python.exe -m pip install --no-cache-dir --upgrade pip
+          desktop/runtime-bundle/runtime/python.exe -m pip install --no-cache-dir -r backend/requirements.txt
+
+      - name: Add the PolyGIS server and web app
+        shell: bash
+        run: |
+          R=desktop/runtime-bundle/runtime/app
+          mkdir -p "$R"
+          cp -r backend/app "$R/app"
+          cp -r backend/migrations "$R/migrations"
+          cp -r frontend/dist "$R/web"
+
+      - name: Trust key for offline sign-in
+        shell: bash
+        env: { KEY: "${{ vars.POLYGIS_LEASE_PUBLIC_KEY }}" }
+        run: |
+          if [ -n "$KEY" ]; then echo -n "$KEY" > desktop/lease-public-key.txt; else echo "::warning::POLYGIS_LEASE_PUBLIC_KEY is not set: this build cannot sign in offline."; fi
+
+      - name: Check the runtime end to end (database + server + lease)
+        working-directory: desktop
+        shell: bash
+        env:
+          POLYGIS_E2E: "1"
+          POLYGIS_E2E_RUNTIME: ${{ github.workspace }}/desktop/runtime-bundle/runtime
+        run: node --test test/runtime.test.js
+
+      - name: Slim the runtime
+        shell: bash
+        run: |
+          R=desktop/runtime-bundle/runtime
+          find "$R" -type d -name __pycache__ -prune -exec rm -rf {} + || true
+          rm -rf "$R/pkgs" "$R/Library/include" "$R/include" "$R/Library/share/doc" "$R/Library/share/man" || true
+          find "$R" -name "*.lib" -delete || true
+          du -sh "$R"
+
+      - name: Build the installer
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run dist
+        env:
+          AZURE_CODE_SIGNING_ENDPOINT: ${{ secrets.AZURE_CODE_SIGNING_ENDPOINT }}
+          AZURE_CODE_SIGNING_ACCOUNT: ${{ secrets.AZURE_CODE_SIGNING_ACCOUNT }}
+          AZURE_CODE_SIGNING_PROFILE: ${{ secrets.AZURE_CODE_SIGNING_PROFILE }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+          WINDOWS_PUBLISHER_NAME: ${{ secrets.WINDOWS_PUBLISHER_NAME }}
+
+      - name: Installer size
+        shell: bash
+        run: ls -lh desktop/release/*.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PolyGIS-Local-Windows-installer
+          path: desktop/release/PolyGIS-Local-Setup-*.exe
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Attach to release (on version tag)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: desktop/release/PolyGIS-Local-Setup-*.exe

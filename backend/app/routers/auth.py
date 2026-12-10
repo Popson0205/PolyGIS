@@ -120,6 +120,10 @@ async def desktop_session(body: DesktopHandoff):
 async def sign_out(request: Request):
     from fastapi import Response
     r = Response(status_code=204)
+    if settings.local_mode:                       # forget the lease on this computer
+        from pathlib import Path
+        Path(settings.lease_file).unlink(missing_ok=True)
+        return r
     rt = request.cookies.get(identity.RT)
     if rt:
         try:
@@ -128,6 +132,16 @@ async def sign_out(request: Request):
             pass
     identity.forget(r)
     return r
+
+
+@router.post("/auth/lease", summary="Desktop app: a signed lease so it can work offline for a while")
+async def issue_lease(user=Depends(current_user)):
+    """Hosted server only. Needs a normal sign-in; the answer is the person's claims, signed (see app/lease.py)."""
+    from .. import lease
+    if settings.local_mode or not settings.lease_private_key:
+        raise HTTPException(404, "Offline use is not enabled on this server.")
+    token, exp = lease.issue(user["claims"], settings.lease_private_key, settings.lease_days)
+    return JSONResponse({"lease": token, "expires_at": exp}, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/me", summary="Who is signed in, their role, and the licence")
