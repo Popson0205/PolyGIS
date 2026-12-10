@@ -44,11 +44,33 @@ jobs:
 
       - name: Create the runtime (Python + PostgreSQL + PostGIS)
         shell: bash -el {0}
+        env:
+          PG_URL: https://get.enterprisedb.com/postgresql/postgresql-16.16-1-windows-x64-binaries.zip
+          POSTGIS_URL: https://download.osgeo.org/postgis/windows/pg16/postgis-bundle-pg16-3.7.0x64.zip
         run: |
+          set -euo pipefail
+          R=desktop/runtime-bundle/runtime
           mkdir -p desktop/runtime-bundle
-          conda create -y -p desktop/runtime-bundle/runtime --override-channels -c conda-forge python=3.12 "postgresql=16" postgis
-          desktop/runtime-bundle/runtime/python.exe -m pip install --no-cache-dir --upgrade pip
-          desktop/runtime-bundle/runtime/python.exe -m pip install --no-cache-dir -r backend/requirements.txt
+
+          conda create -y -p "$R" --override-channels -c conda-forge python=3.12 vc14_runtime
+          "$R/python.exe" -m pip install --no-cache-dir --upgrade pip
+          "$R/python.exe" -m pip install --no-cache-dir -r backend/requirements.txt
+
+          dl() { curl -fL --retry 15 --retry-delay 10 --retry-all-errors -C - -o "$2" "$1"; }
+
+          dl "$PG_URL" "$RUNNER_TEMP/pg.zip"
+          7z x -y -o"$RUNNER_TEMP/pg" "$RUNNER_TEMP/pg.zip" > /dev/null
+          mkdir -p "$R/Library"
+          for d in bin lib share; do cp -r "$RUNNER_TEMP/pg/pgsql/$d" "$R/Library/"; done
+
+          dl "$POSTGIS_URL" "$RUNNER_TEMP/postgis.zip"
+          7z x -y -o"$RUNNER_TEMP/postgis" "$RUNNER_TEMP/postgis.zip" > /dev/null
+          B=$(ls -d "$RUNNER_TEMP"/postgis/postgis-bundle-*/ | head -1)
+          for d in bin lib share; do cp -r "$B$d"/. "$R/Library/$d/"; done
+
+          test -f "$R/Library/bin/initdb.exe"
+          test -f "$R/Library/share/extension/postgis.control"
+          test -f "$R/Library/lib/postgis-3.dll"
 
       - name: Add the PolyGIS server and web app
         shell: bash
