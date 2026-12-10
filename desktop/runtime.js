@@ -100,8 +100,15 @@ async function start({ dataDir, runtimeDir, leasePublicKey, log = () => {}, env 
     "-c", "maintenance_work_mem=256MB", "-c", "max_wal_size=2GB", "-c", "checkpoint_timeout=15min", "-c", "synchronous_commit=off",
     "-c", "max_connections=40", "-c", "log_min_messages=warning"];
   log("starting the database…");
-  const s = run(path.join(l.pgBin, exe("pg_ctl")), ["-D", pgData, "-l", pgLog, "-w", "-t", "60", "-o", tune.join(" "), "start"], { env: pgEnv });
-  if (s.status !== 0) throw new Error(`The database would not start: ${(s.stderr || s.stdout || "").trim()} (see ${pgLog})`);
+  // stdio "ignore": pg_ctl leaves postgres running in the background, and on Windows that child inherits any pipe we
+  // give pg_ctl, so spawnSync would wait for it forever. Its output goes to pgLog (-l) anyway.
+  const s = run(path.join(l.pgBin, exe("pg_ctl")), ["-D", pgData, "-l", pgLog, "-w", "-t", "60", "-o", tune.join(" "), "start"],
+    { env: pgEnv, stdio: "ignore", timeout: 120000 });
+  if (s.status !== 0) {
+    let tail = "";
+    try { tail = fs.readFileSync(pgLog, "utf8").trim().split(/\r?\n/).slice(-15).join("\n"); } catch { /* no log yet */ }
+    throw new Error(`The database would not start (see ${pgLog}): ${tail}`);
+  }
   const stopPg = () => run(path.join(l.pgBin, exe("pg_ctl")), ["-D", pgData, "-m", "fast", "-w", "-t", "30", "stop"], { env: pgEnv });
 
   let api = null;

@@ -88,6 +88,7 @@ jobs:
           if [ -n "$KEY" ]; then echo -n "$KEY" > desktop/lease-public-key.txt; else echo "::warning::POLYGIS_LEASE_PUBLIC_KEY is not set: this build cannot sign in offline."; fi
 
       - name: Check the runtime end to end (database + server + lease)
+        timeout-minutes: 10
         working-directory: desktop
         shell: bash
         env:
