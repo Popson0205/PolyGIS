@@ -18,8 +18,14 @@ test("layout follows the runtime folder, and overrides win", () => plain(() => {
   const l = rt.layout(path.join("x", "runtime"));
   assert.ok(l.pgBin.endsWith(path.join("pg", "bin")));
   assert.ok(l.backend.endsWith("app") && l.web.endsWith(path.join("app", "web")));
+  const saved = process.env.POLYGIS_PYTHON;
   process.env.POLYGIS_PYTHON = "/custom/python";
-  assert.strictEqual(rt.layout("x").python, "/custom/python");
+  try {
+    assert.strictEqual(rt.layout("x").python, "/custom/python");
+  } finally {
+    if (saved === undefined) delete process.env.POLYGIS_PYTHON;
+    else process.env.POLYGIS_PYTHON = saved;
+  }
 }));
 
 test("an incomplete runtime is named, not guessed at", () => plain(async () => {
