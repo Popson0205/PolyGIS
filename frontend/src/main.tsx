@@ -7,6 +7,10 @@ import "./geoestate.css";
 import "./styles.css";
 
 
+// The navy and teal dark style is the default everywhere; Light stays one click away (the sun in the workspace)
+try { if ((JSON.parse(localStorage.getItem("polygis:theme") ?? '"ops"') as string) !== "light") document.documentElement.dataset.theme = "ops"; }
+catch { document.documentElement.dataset.theme = "ops"; }
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode><BrowserRouter><ToastProvider><App /></ToastProvider></BrowserRouter></StrictMode>,
 );

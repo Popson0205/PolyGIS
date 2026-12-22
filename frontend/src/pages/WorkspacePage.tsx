@@ -137,12 +137,12 @@ export default function WorkspacePage({ me, onSignOut }: { me: Me; onSignOut: ()
   const [ribbonFolded, setRibbonFolded] = useStored("ribbon-folded", false);
   // Focus: the map only (modes in a dock, tools and layers float); and the dark Operations theme, for the whole app
   const [focus, setFocus] = useStored("focus", false);
-  const [theme, setTheme] = useStored<"light" | "ops">("theme", "light");
+  const [theme, setTheme] = useStored<"light" | "ops">("theme", "ops");
   useEffect(() => {
     if (theme === "ops") document.documentElement.dataset.theme = "ops"; else delete document.documentElement.dataset.theme;
     // "No basemap" is a plain background: dark in the Operations theme (the map is made after the project loads: wait a tick)
     let m: maplibregl.Map | null = null;
-    const paint = () => { if (m?.getLayer("background")) m.setPaintProperty("background", "background-color", theme === "ops" ? "#10151f" : "#f4f6fa"); };
+    const paint = () => { if (m?.getLayer("background")) m.setPaintProperty("background", "background-color", theme === "ops" ? "#0b1220" : "#f4f6fa"); };
     const t = window.setTimeout(() => { m = map.current; paint(); m?.on("styledata", paint); }, 0);
     return () => { window.clearTimeout(t); m?.off("styledata", paint); };
   }, [theme, project?.id]);

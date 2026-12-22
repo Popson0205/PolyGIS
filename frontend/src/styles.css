@@ -1110,22 +1110,26 @@ input:focus-visible + .aa-track { outline: 2px solid var(--c-navy); outline-offs
 /* ---------- the Operations theme: dark, for night work and control rooms ---------- */
 :root[data-theme="ops"] {
   color-scheme: dark;
-  --c-frame: #0b0f19; --c-pane: #121827; --c-pane-2: #182033; --c-line: #2a3450; --c-line-2: #1e273c;
-  --c-ink: #e8ecf5; --c-muted: #a9b2c6; --c-faint: #8590a8; --c-hover: #1d2539;
-  --c-violet: #b39af0; --c-violet-ink: #cdbdf5; --c-violet-50: #2a2146; --c-violet-100: #3d3166;
-  --ge-ink: #e8ecf5; --ge-muted: #a9b2c6; --ge-line: #2a3450; --ge-bg: #0b0f19; --ge-card: #121827; --ge-navy-50: #1b2440;
-  --ge-navy-2: #9fb3ee; --ge-green-50: #13291a; --ge-bad-50: #3a1714; --ge-warn-50: #33270c; --ge-info-50: #132640;
+  --c-frame: #0b1220; --c-pane: #0f1a2e; --c-pane-2: #121f36; --c-line: #22324f; --c-line-2: #1a2a45;
+  --c-ink: #e6edf7; --c-muted: #a9b8d0; --c-faint: #8fa1bd; --c-hover: #16253f;
+  --c-violet: #2dd4bf; --c-violet-ink: #5eead4; --c-violet-50: rgba(45, 212, 191, .13); --c-violet-100: rgba(45, 212, 191, .24);
+  --c-select: #2dd4bf;
+  --ge-ink: #e6edf7; --ge-muted: #a9b8d0; --ge-line: #22324f; --ge-bg: #0b1220; --ge-card: #0f1a2e; --ge-navy-50: #16253f;
+  --ge-navy: #e6edf7; --ge-navy-2: #5eead4; --ge-green: #2dd4bf; --ge-green-ink: #5eead4; --ge-green-50: rgba(45, 212, 191, .14);
+  --ge-bad-50: #2a1416; --ge-warn-50: #2a2210; --ge-info-50: #12263f;
 }
 :root[data-theme="ops"] body, :root[data-theme="ops"] .ge-page { background: var(--c-frame); color: var(--c-ink); }
 :root[data-theme="ops"] .ge-page h1, :root[data-theme="ops"] .ge-page h2, :root[data-theme="ops"] .ge-brand { color: var(--c-ink); }
 :root[data-theme="ops"] input, :root[data-theme="ops"] select, :root[data-theme="ops"] textarea { background-color: var(--c-pane-2); color: var(--c-ink); border-color: var(--c-line); }
 :root[data-theme="ops"] .ws-tb svg, :root[data-theme="ops"] .ws-tb-small svg { color: #c3cbe0; }
-:root[data-theme="ops"] .ws-map-wrap { background: #10151f; }
+:root[data-theme="ops"] .ws-map-wrap { background: #0b1220; }
 :root[data-theme="ops"] .kbd { background: var(--c-pane-2); color: var(--c-faint); border-color: var(--c-line); }
-:root[data-theme="ops"] .ge-btn-primary { background: #4a5fb5; border-color: #4a5fb5; color: #fff; }
+:root[data-theme="ops"] .ge-btn-primary { background: #2dd4bf; border-color: #2dd4bf; color: #04201d; font-weight: 700; }
 :root[data-theme="ops"] .maplibregl-ctrl-group { background: var(--c-pane); } :root[data-theme="ops"] .maplibregl-ctrl-group button + button { border-top-color: var(--c-line); }
 :root[data-theme="ops"] .maplibregl-ctrl-icon { filter: invert(.9); }
-:root[data-theme="ops"] .selbar { background: #2a3a78; }
+:root[data-theme="ops"] .selbar { background: #14515a; }
+:root[data-theme="ops"] .ge-bar, :root[data-theme="ops"] .ge-apps-pop { background: #0f1a2e; border-color: #22324f; }
+:root[data-theme="ops"] .ge-brand strong { color: #2dd4bf; }
 
 /* ---------- Focus: the map only; modes in a dock, tools and layers float ---------- */
 .ws-top-btn { height: 34px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border: 1px solid var(--c-line); border-radius: 9px; background: var(--c-pane); color: var(--c-ink); font: 600 13px var(--ge-font); cursor: pointer; white-space: nowrap; }
@@ -1299,3 +1303,15 @@ input:focus-visible + .aa-track { outline: 2px solid var(--c-navy); outline-offs
 .ct-legend-wrap:hover { background: var(--c-hover); }
 .ct-legend-wrap .ct-legend { margin-left: 0; padding: 1px 6px 3px 40px; }
 .ct-legend-wrap .ct-legend li { min-height: 20px; }
+
+/* ---------- signed-out: split screen in the navy and teal style ---------- */
+.po-split { min-height: 100vh; display: grid; grid-template-columns: 1.1fr 1fr; background: #0b1220; color: #e6edf7; }
+.po-hero { padding: 56px; display: flex; flex-direction: column; gap: 26px; justify-content: center; background: radial-gradient(900px 520px at 10% -10%, #12304d 0, transparent 60%), #0f1a2e; border-right: 1px solid #22324f; }
+.po-brand { display: flex; align-items: center; gap: 12px; font-size: 20px; } .po-brand img { height: 40px; background: #fff; border-radius: 8px; padding: 3px; }
+.po-hero h2 { margin: 0; font-size: 34px; line-height: 1.15; max-width: 520px; color: #fff; } .po-hero p { margin: 0; color: #a9b8d0; max-width: 480px; font-size: 15px; }
+.po-feats { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; max-width: 520px; }
+.po-feats li { background: rgba(18, 31, 54, .85); border: 1px solid #22324f; border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 2px; }
+.po-feats i { width: 10px; height: 10px; border-radius: 50%; background: #2dd4bf; box-shadow: 0 0 0 4px rgba(45, 212, 191, .15); margin-bottom: 8px; } .po-feats strong { color: #fff; } .po-feats small { color: #8fa1bd; font-size: 12.5px; line-height: 1.4; }
+.po-signin { display: grid; place-items: center; padding: 40px; } .po-signin > div { max-width: 380px; width: 100%; } .po-signin h1 { margin: 0 0 8px; font-size: 26px; color: #e6edf7; } .po-signin p { color: #a9b8d0; }
+.po-signin .ge-btn { display: block; width: 100%; text-align: center; padding: 12px; margin-top: 14px; background: #2dd4bf; border-color: #2dd4bf; color: #04201d; font-weight: 700; text-decoration: none; }
+@media (max-width: 900px) { .po-split { grid-template-columns: 1fr; } .po-hero { padding: 32px 20px; border-right: 0; border-bottom: 1px solid #22324f; } .po-hero h2 { font-size: 26px; } }
